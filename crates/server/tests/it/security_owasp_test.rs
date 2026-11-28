@@ -917,6 +917,16 @@ fn login_preflight(origin: &str) -> Request<Body> {
         .unwrap()
 }
 
+/// A shared cache must not hand one origin's CORS answer to another.
+fn varies_by_origin(headers: &axum::http::HeaderMap) -> bool {
+    headers.get_all(header::VARY).iter().any(|v| {
+        v.to_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .contains("origin")
+    })
+}
+
 #[tokio::test]
 async fn test_cors_admits_the_app_and_site_with_a_cached_preflight() {
     let harness = production_cors_harness().await;
@@ -926,6 +936,7 @@ async fn test_cors_admits_the_app_and_site_with_a_cached_preflight() {
         let headers = resp.headers();
         assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], origin);
         assert_eq!(headers[header::ACCESS_CONTROL_MAX_AGE], "7200", "{origin}");
+        assert!(varies_by_origin(headers), "{origin}");
         assert!(
             !headers.contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS),
             "{origin}"
@@ -943,6 +954,7 @@ async fn test_cors_admits_the_app_and_site_with_a_cached_preflight() {
         headers[header::ACCESS_CONTROL_ALLOW_ORIGIN],
         "http://tauri.localhost"
     );
+    assert!(varies_by_origin(headers));
     let exposed = headers[header::ACCESS_CONTROL_EXPOSE_HEADERS]
         .to_str()
         .unwrap()
