@@ -754,6 +754,7 @@ pub async fn revoke_other_user_sessions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jsonwebtoken::Algorithm;
 
     #[test]
     fn test_jwt_generation_and_verification() {
@@ -893,6 +894,22 @@ mod tests {
                 "sid {sid}"
             );
         }
+    }
+
+    #[test]
+    fn a_token_signed_with_another_algorithm_is_refused() {
+        for alg in [Algorithm::HS384, Algorithm::HS512] {
+            let header = Header { alg, ..at_jwt() };
+            assert!(
+                verify_access_token(&signed(&header, &full_claims()), SECRET).is_err(),
+                "{alg:?}"
+            );
+        }
+        let token = signed(&at_jwt(), &full_claims());
+        let claims = token.split('.').nth(1).unwrap();
+        // {"alg":"none","typ":"at+jwt"}, base64url, with an empty signature.
+        let unsigned = format!("eyJhbGciOiJub25lIiwidHlwIjoiYXQrand0In0.{claims}.");
+        assert!(verify_access_token(&unsigned, SECRET).is_err());
     }
 
     #[test]
