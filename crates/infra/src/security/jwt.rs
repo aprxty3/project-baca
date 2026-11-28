@@ -99,13 +99,11 @@ pub fn issue_access_token(
         ..Header::default()
     };
 
-    encode(
-        &header,
-        &claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
-    )
-    .map(|token| (token, jti))
-    .map_err(|e| AppError::Internal(format!("Failed to sign JWT access token: {e}")))
+    let key = EncodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| AppError::Internal(format!("Invalid JWT signing key: {e}")))?;
+    encode(&header, &claims, &key)
+        .map(|token| (token, jti))
+        .map_err(|e| AppError::Internal(format!("Failed to sign JWT access token: {e}")))
 }
 
 /// Verifies and decodes a signed JWT access token. Anything but `typ: at+jwt`
@@ -124,13 +122,10 @@ pub fn verify_access_token(token: &str, secret: &str) -> Result<Claims, AppError
     let mut validation = Validation::default();
     validation.set_audience(&[ACCESS_AUDIENCE]);
     validation.set_required_spec_claims(&["exp", "aud"]);
-    let claims = decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    )
-    .map(|data| data.claims)
-    .map_err(|e| refuse(e.to_string()))?;
+    let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|e| refuse(e.to_string()))?;
+    let claims = decode::<Claims>(token, &key, &validation)
+        .map(|data| data.claims)
+        .map_err(|e| refuse(e.to_string()))?;
     // The nil id is never issued, and no revocation key is ever written for it.
     if claims.sid.is_nil() {
         return Err(refuse("nil sid".to_string()));
@@ -754,6 +749,7 @@ pub async fn revoke_other_user_sessions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jsonwebtoken::Algorithm;
 
     #[test]
     fn test_jwt_generation_and_verification() {
@@ -846,7 +842,12 @@ mod tests {
     }
 
     fn signed(header: &Header, claims: &serde_json::Value) -> String {
-        encode(header, claims, &EncodingKey::from_secret(SECRET.as_bytes())).unwrap()
+        encode(
+            header,
+            claims,
+            &EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -893,6 +894,29 @@ mod tests {
                 "sid {sid}"
             );
         }
+    }
+
+    #[test]
+    fn a_token_signed_with_another_algorithm_is_refused() {
+        for alg in [Algorithm::HS384, Algorithm::HS512] {
+            let header = Header { alg, ..at_jwt() };
+            assert!(
+                verify_access_token(&signed(&header, &full_claims()), SECRET).is_err(),
+                "{alg:?}"
+            );
+        }
+        let token = signed(&at_jwt(), &full_claims());
+        let claims = token.split('.').nth(1).unwrap();
+        // {"alg":"none","typ":"at+jwt"}, base64url, with an empty signature.
+        let unsigned = format!("eyJhbGciOiJub25lIiwidHlwIjoiYXQrand0In0.{claims}.");
+        assert!(verify_access_token(&unsigned, SECRET).is_err());
+    }
+
+    #[test]
+    fn an_empty_secret_neither_signs_nor_verifies() {
+        assert!(generate_access_token(Uuid::new_v4(), "r@example.com", "reader", "", 15).is_err());
+        let token = signed(&at_jwt(), &full_claims());
+        assert!(verify_access_token(&token, "").is_err());
     }
 
     #[test]
