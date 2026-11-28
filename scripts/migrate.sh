@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Project Baca — Database Migration Runner
-# Executes paired SQL migrations (.up.sql and .down.sql) against PostgreSQL 17.
+# Executes paired SQL migrations (.up.sql and .down.sql) against PostgreSQL.
 # With MIGRATE_DATABASE_URL set it talks to that database with a local psql
 # (production, the compose `migrate` service); otherwise to the dev compose
 # Postgres. Each file runs in one transaction together with its

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Restore drill (make prod-restore-drill): the newest dump in the backup bucket,
 # or OBJECT, decrypted with the owner's age identity and restored with
-# --exit-on-error into a throwaway pgvector/pgvector:pg17 container. That
+# --exit-on-error into a throwaway container of the compose pgvector image. That
 # container gets rotaria_app from scripts/postgres_app_role.sh at init, as a
 # new production volume does, before the dump's grants to it arrive. Prints the
 # row counts, the last migration, and how long the drill took; removes the
