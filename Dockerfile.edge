@@ -5,11 +5,11 @@
 # API lives elsewhere.
 # Trixie, not bookworm: the aarch64 Trunk binary needs glibc 2.39 and
 # bookworm ships 2.36. The stage only emits WASM and static files.
-FROM rust:1.98-trixie@sha256:a8a5f0a1e5fe7dfe1d352591e4a1c7dd2c08fd70475cae872cf3458ba0df0546 AS webbuild
+FROM rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 AS webbuild
 # Prebuilt Trunk, pinned like CI (.github/workflows/ci.yml): compiling the
 # latest one needs a newer rustc than this image and takes minutes. The
 # tarball is checked against scripts/trunk.sha256 for either build arch.
-ARG TRUNK_VERSION=v0.22.1
+ARG TRUNK_VERSION=v0.22.2
 COPY scripts/trunk.sha256 /tmp/trunk/
 RUN apt-get update && apt-get install -y --no-install-recommends brotli \
     && rm -rf /var/lib/apt/lists/* \
@@ -29,7 +29,7 @@ ARG API_BASE_URL=/api/v1
 ENV API_BASE_URL=$API_BASE_URL
 RUN make build-web-edge
 
-FROM caddy:2-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
+FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 COPY Caddyfile.prod /etc/caddy/Caddyfile
 COPY --from=webbuild /app/crates/web/dist /srv/web
 # Caddy keeps its state, autosaved config and access log under /data,

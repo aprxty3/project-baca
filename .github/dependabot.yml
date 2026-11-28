@@ -53,6 +53,10 @@ updates:
       day: monday
     cooldown:
       default-days: 7
+    # The worker image follows the Python version CI tests.
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
