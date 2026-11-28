@@ -557,7 +557,7 @@ async fn test_auth_guest_progress_merge() {
     let progress_res = harness
         .state
         .db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres,
             "SELECT completion_percentage FROM user_reading_progress WHERE user_id = $1 AND book_id = $2",
             vec![user_id.into(), book_id.into()],
@@ -639,7 +639,7 @@ async fn test_auth_guest_progress_merge() {
     let _ = harness
         .state
         .db
-        .execute(Statement::from_sql_and_values(
+        .execute_raw(Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres,
             "DELETE FROM users WHERE id = $1",
             vec![user_id.into()],
@@ -648,7 +648,7 @@ async fn test_auth_guest_progress_merge() {
     let _ = harness
         .state
         .db
-        .execute(Statement::from_sql_and_values(
+        .execute_raw(Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres,
             "DELETE FROM books WHERE id = $1",
             vec![book_id.into()],
@@ -1392,7 +1392,7 @@ async fn test_guest_merge_enforces_hundred_record_cap() {
     let _ = harness
         .state
         .db
-        .execute(sea_orm::Statement::from_sql_and_values(
+        .execute_raw(sea_orm::Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres,
             "DELETE FROM users WHERE id = $1",
             vec![user_id.into()],
@@ -1401,7 +1401,7 @@ async fn test_guest_merge_enforces_hundred_record_cap() {
     let _ = harness
         .state
         .db
-        .execute(sea_orm::Statement::from_sql_and_values(
+        .execute_raw(sea_orm::Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres,
             "DELETE FROM books WHERE id = $1",
             vec![book_id.into()],

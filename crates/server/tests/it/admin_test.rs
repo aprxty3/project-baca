@@ -661,7 +661,7 @@ async fn test_dropoff_funnel_three_users_exact_math() {
     use sea_orm::ConnectionTrait;
     use sea_orm::Statement;
     let _ = db
-        .execute(Statement::from_string(
+        .execute_raw(Statement::from_string(
             sea_orm::DatabaseBackend::Postgres,
             format!("DELETE FROM user_reading_progress WHERE book_id = '{book_id}'"),
         ))
@@ -1345,7 +1345,7 @@ async fn test_archiving_a_held_book_answers_409_without_waiting() {
     let book_id = common::seed_book(&harness, "published").await;
     let holder = harness.state.db.begin().await.expect("transaction opens");
     holder
-        .execute(Statement::from_sql_and_values(
+        .execute_raw(Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres,
             "SELECT id FROM books WHERE id = $1 FOR UPDATE",
             [book_id.into()],

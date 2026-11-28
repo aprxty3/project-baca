@@ -152,7 +152,7 @@ pub async fn update_progress(
         ],
     );
 
-    db.execute(stmt)
+    db.execute_raw(stmt)
         .await
         .map_err(|e| AppError::Database(format!("Failed to update reading progress: {e}")))?;
 
@@ -174,7 +174,7 @@ async fn seconds_read_on(
         vec![Value::from(user_id), Value::from(day)],
     );
     let row = db
-        .query_one(stmt)
+        .query_one_raw(stmt)
         .await
         .map_err(|e| AppError::Database(format!("Failed to aggregate daily reading time: {e}")))?
         .ok_or_else(|| AppError::Internal("Failed to calculate daily reading time".to_string()))?;
@@ -280,7 +280,7 @@ pub async fn record_heartbeat(
     // seconds or XP (a badge reward included), and the first two cannot
     // collide on the insert.
     let row = db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "INSERT INTO user_reading_streaks AS s \
                (user_id, current_streak_days, longest_streak_days, total_reading_seconds, \
@@ -425,7 +425,7 @@ async fn check_and_award_badges(
     );
 
     let row = db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             sql,
             values,
