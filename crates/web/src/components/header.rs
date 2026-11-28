@@ -3,7 +3,7 @@
 use crate::components::anchor::scroll_to_hash;
 use crate::components::icons;
 use crate::components::session::use_session;
-use crate::i18n::{apply_lang, use_lang, Lang};
+use crate::i18n::{Lang, apply_lang, use_lang};
 use crate::theme::ShellTheme;
 use leptos::prelude::*;
 use leptos_router::hooks::use_location;

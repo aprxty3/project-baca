@@ -3,8 +3,8 @@
 //! offline chapters, the pending sync queue, and quotes kept on the device.
 
 use rexie::{ObjectStore, Rexie, TransactionMode};
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use wasm_bindgen::JsValue;
 
 const DB_NAME: &str = "project_baca_db";

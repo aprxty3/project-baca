@@ -7,8 +7,8 @@ use sentry::integrations::tracing::{BreadcrumbLayer, ErrorLayer};
 use sentry::protocol::{Breadcrumb, Context, Event, Map, Value};
 use std::sync::Arc;
 use tracing::{Level, Subscriber};
-use tracing_subscriber::filter::{filter_fn, LevelFilter};
-use tracing_subscriber::{registry::LookupSpan, Layer};
+use tracing_subscriber::filter::{LevelFilter, filter_fn};
+use tracing_subscriber::{Layer, registry::LookupSpan};
 
 const REDACTED: &str = "[redacted]";
 

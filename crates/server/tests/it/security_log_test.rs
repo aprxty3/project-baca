@@ -5,10 +5,10 @@ use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::{LogCapture, TestHarness, CLIENT_IP_HEADER, KNOWN_OTP, PROVISIONED_PASSWORD};
+use common::{CLIENT_IP_HEADER, KNOWN_OTP, LogCapture, PROVISIONED_PASSWORD, TestHarness};
 use pretty_assertions::assert_eq;
 use redis::AsyncCommands;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -262,9 +262,11 @@ async fn test_auth_journey_logs_each_event_once_and_no_secret() {
             "{line}"
         );
     }
-    assert!(completed
-        .iter()
-        .any(|line| line["fields"]["route"] == "/api/v1/me" && line["fields"]["method"] == "GET"));
+    assert!(
+        completed.iter().any(
+            |line| line["fields"]["route"] == "/api/v1/me" && line["fields"]["method"] == "GET"
+        )
+    );
 
     let text = logs.text();
     for secret in &secrets {

@@ -8,13 +8,13 @@ use crate::components::icons;
 use crate::components::progress::ProgressBar;
 use crate::components::session::use_session;
 use crate::components::toast::use_toasts;
-use crate::i18n::{use_lang, Lang};
+use crate::i18n::{Lang, use_lang};
 use crate::storage;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use shared::{
-    ActiveProgressDto, BookDetailDto, ReadingStreakDto, SavedQuoteResponseDto, UserBadgeDto,
-    SAVED_QUOTES_PAGE,
+    ActiveProgressDto, BookDetailDto, ReadingStreakDto, SAVED_QUOTES_PAGE, SavedQuoteResponseDto,
+    UserBadgeDto,
 };
 
 #[component]

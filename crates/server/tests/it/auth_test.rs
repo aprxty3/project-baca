@@ -4,7 +4,7 @@ use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::{provision_verified_user, TestHarness};
+use common::{TestHarness, provision_verified_user};
 use pretty_assertions::assert_eq;
 use redis::AsyncCommands;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, Statement};
@@ -1382,10 +1382,12 @@ async fn test_guest_merge_enforces_hundred_record_cap() {
 
     let (resp, body) = harness.send_json_request(merge(101)).await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    assert!(body["error"]["message"]
-        .as_str()
-        .unwrap_or_default()
-        .contains("100"));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("100")
+    );
 
     // Cleanup.
     use sea_orm::ConnectionTrait;

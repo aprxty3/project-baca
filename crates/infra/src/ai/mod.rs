@@ -3,5 +3,5 @@
 pub mod embedding;
 
 pub use embedding::{
-    build_embedding_provider, EmbeddingProvider, MockEmbeddingProvider, TeiEmbeddingProvider,
+    EmbeddingProvider, MockEmbeddingProvider, TeiEmbeddingProvider, build_embedding_provider,
 };

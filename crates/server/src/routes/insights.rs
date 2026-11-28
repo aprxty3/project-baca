@@ -1,12 +1,12 @@
 //! Atomic insight cards and spoiler-free recap endpoints.
 
-use crate::{error::HttpError, AppState};
+use crate::{AppState, error::HttpError};
 use axum::{
+    Json, Router,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
     routing::get,
-    Json, Router,
 };
 use infra::{
     ensure_book_published, get_chapter_by_number, get_chapter_number,

@@ -331,10 +331,12 @@ async fn test_catalog_typo_tolerant_fts_search() {
     assert_eq!(resp_author.status(), StatusCode::OK);
     let author_results = json_author["data"].as_array().unwrap();
     assert!(!author_results.is_empty());
-    assert!(author_results[0]["title"]
-        .as_str()
-        .unwrap_or("")
-        .contains("Bumi Manusia"));
+    assert!(
+        author_results[0]["title"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Bumi Manusia")
+    );
 
     // Search query too short (min 2 characters)
     let req_short = Request::builder()
@@ -1367,10 +1369,12 @@ async fn test_book_page_serves_html_until_archived() {
     let resp = harness.send_request(get_page()).await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers()["cache-control"], "no-cache");
-    assert!(resp.headers()["content-type"]
-        .to_str()
-        .unwrap()
-        .starts_with("text/html"));
+    assert!(
+        resp.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
     let html = String::from_utf8(
         axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await

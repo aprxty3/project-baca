@@ -9,7 +9,7 @@ use crate::i18n::use_lang;
 use crate::storage::{self, OfflineChapterRecord};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use shared::{text_hit_snippet, BookDetailDto, BookTextHitDto, BOOK_TEXT_HITS_MAX};
+use shared::{BOOK_TEXT_HITS_MAX, BookDetailDto, BookTextHitDto, text_hit_snippet};
 use wasm_bindgen::JsCast;
 
 /// Every chapter with where the reader stands: read, here, or ahead.
@@ -120,7 +120,7 @@ fn mark_range(snippet: &str, query: &str) -> Option<(usize, usize)> {
 }
 
 /// The snippet with the searched phrase marked.
-fn marked(snippet: &str, query: &str) -> impl IntoView {
+fn marked(snippet: &str, query: &str) -> impl IntoView + use<> {
     match mark_range(snippet, query) {
         Some((at, end)) => view! {
             <span>{snippet[..at].to_string()}</span>

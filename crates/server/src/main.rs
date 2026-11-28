@@ -1,10 +1,10 @@
 //! HTTP REST API server.
 
 use infra::{
-    build_embedding_provider, init_db_pool, init_redis_client, init_redis_conn, AppConfig,
+    AppConfig, build_embedding_provider, init_db_pool, init_redis_client, init_redis_conn,
 };
 use sea_orm::DatabaseConnection;
-use server::{create_app, AppState};
+use server::{AppState, create_app};
 use std::sync::Arc;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -55,7 +55,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(client) => client,
         Err(e) => {
             if config.is_production() {
-                tracing::error!("Redis connection failed in production ({e}). Refusing to boot with a silent fallback.");
+                tracing::error!(
+                    "Redis connection failed in production ({e}). Refusing to boot with a silent fallback."
+                );
                 return Err(e.into());
             }
             tracing::warn!("Redis connection failed ({e}).");

@@ -2,8 +2,8 @@
 //! JWT access token persists in `localStorage` under `baca_access_token`.
 
 use gloo_net::http::Request;
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use shared::{
     ActiveProgressDto, ApiResponse, BookCatalogQuery, BookDetailDto, BookSearchQuery,
     BookSearchResultDto, BookSummaryDto, ChapterDetailDto, ErrorPayload, GuestMergeRequest,

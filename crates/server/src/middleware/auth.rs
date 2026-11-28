@@ -1,10 +1,10 @@
 //! JWT Authentication extractor for Axum handlers with revocation enforcement.
 
-use crate::{error::HttpError, AppState};
+use crate::{AppState, error::HttpError};
 use axum::{extract::FromRequestParts, http::request::Parts};
 use infra::{
-    is_session_revoked, is_token_blacklisted, is_user_token_revoked,
-    security::jwt::verify_access_token, REDIS_RETRY_AFTER_SECS,
+    REDIS_RETRY_AFTER_SECS, is_session_revoked, is_token_blacklisted, is_user_token_revoked,
+    security::jwt::verify_access_token,
 };
 use shared::AppError;
 use std::sync::Arc;

@@ -7,9 +7,9 @@
 
 use crate::config::{EmailConfig, SmtpSecurity};
 use lettre::{
-    message::{header::ContentType, Mailbox},
-    transport::smtp::authentication::Credentials,
     Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    message::{Mailbox, header::ContentType},
+    transport::smtp::authentication::Credentials,
 };
 use shared::AppError;
 use std::time::Duration;

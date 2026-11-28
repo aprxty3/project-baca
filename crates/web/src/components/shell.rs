@@ -6,7 +6,7 @@ use crate::components::auth::AuthSheet;
 use crate::components::header::SiteHeader;
 use crate::components::session::use_session;
 use crate::components::tabbar::TabBar;
-use crate::components::toast::{use_toasts, ToastStack};
+use crate::components::toast::{ToastStack, use_toasts};
 use crate::i18n::use_lang;
 use leptos::prelude::*;
 use leptos_router::components::Outlet;

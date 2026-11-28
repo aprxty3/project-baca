@@ -1,18 +1,18 @@
 //! Redis-backed fixed-window rate limiting shared by the auth, AI, and public
 //! catalog policies. One enforcement engine, three thin middlewares.
 
-use crate::{error::HttpError, AppState};
+use crate::{AppState, error::HttpError};
 use axum::{
+    Json,
     body::Body,
     extract::State,
-    http::{header, HeaderMap, HeaderName, HeaderValue, Request, StatusCode},
+    http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
-    Json,
 };
 use infra::{
-    hit_window, is_session_revoked, is_token_blacklisted, is_user_token_revoked,
-    verify_access_token, Claims, ServerConfig,
+    Claims, ServerConfig, hit_window, is_session_revoked, is_token_blacklisted,
+    is_user_token_revoked, verify_access_token,
 };
 use shared::{ApiResponse, AppError};
 use std::net::IpAddr;

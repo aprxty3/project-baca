@@ -4,12 +4,12 @@ use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use common::{provision_verified_user, TestHarness, PROVISIONED_PASSWORD};
-use infra::{build_embedding_provider, AiConfig, AppConfig, StorageService, S3_OPERATION_TIMEOUT};
+use common::{PROVISIONED_PASSWORD, TestHarness, provision_verified_user};
+use infra::{AiConfig, AppConfig, S3_OPERATION_TIMEOUT, StorageService, build_embedding_provider};
 use mockall::automock;
 use pretty_assertions::assert_eq;
 use sea_orm::DatabaseConnection;
-use server::{create_app, AppState};
+use server::{AppState, create_app};
 use shared::{AppError, BookSummaryDto};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

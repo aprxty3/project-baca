@@ -3,7 +3,7 @@
 use crate::common;
 
 use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+use axum::http::{Request, StatusCode, header};
 use common::TestHarness;
 use pretty_assertions::assert_eq;
 use redis::AsyncCommands;
@@ -295,10 +295,12 @@ async fn test_owasp_password_change_identical_rejection() {
     let (resp, body) = harness.send_json_request(req).await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "BAD_REQUEST");
-    assert!(body["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("different from current password"));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("different from current password")
+    );
     harness.cleanup().await;
 }
 
@@ -367,10 +369,12 @@ async fn test_owasp_token_revocation_on_logout() {
     let (resp, body) = harness.send_json_request(req).await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(body["error"]["code"], "UNAUTHORIZED");
-    assert!(body["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("revoked"));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("revoked")
+    );
 
     // Logout with only the refresh token: the session record names the
     // access token issued with it, so that token dies as well.
@@ -433,10 +437,12 @@ async fn test_owasp_token_revocation_on_logout() {
         .unwrap();
     let (resp, body) = harness.send_json_request(req).await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{body}");
-    assert!(body["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("revoked"));
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("revoked")
+    );
     harness.cleanup().await;
 }
 

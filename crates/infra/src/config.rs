@@ -492,17 +492,16 @@ impl AppConfig {
                 "SMTP_SECURITY=none is refused in production: OTP codes and SMTP credentials would cross the network in cleartext".to_string(),
             ));
         }
-        if self.is_production() {
-            if let Some(origin) = self
+        if self.is_production()
+            && let Some(origin) = self
                 .server
                 .cors_allowed_origins
                 .iter()
                 .find(|o| !is_production_origin(o))
-            {
-                return Err(AppError::ValidationError(format!(
-                    "CORS_ALLOWED_ORIGINS entry '{origin}' is refused in production: list exact https origins (no '*', 'null', path, trailing slash, or plain http) plus the Tauri origins {TAURI_ORIGINS:?}"
-                )));
-            }
+        {
+            return Err(AppError::ValidationError(format!(
+                "CORS_ALLOWED_ORIGINS entry '{origin}' is refused in production: list exact https origins (no '*', 'null', path, trailing slash, or plain http) plus the Tauri origins {TAURI_ORIGINS:?}"
+            )));
         }
         if self.is_production()
             && (!self.server.trust_proxy_headers || self.server.trusted_ip_header.is_empty())

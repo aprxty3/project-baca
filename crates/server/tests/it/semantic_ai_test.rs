@@ -2,8 +2,8 @@
 
 use crate::common;
 
-use axum::body::{to_bytes, Body};
-use axum::http::{header, Request, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
 use chrono::Utc;
 use common::TestHarness;
 use infra::entities::{book_chunks, books, chapters, tldr_cache, users};
@@ -460,10 +460,12 @@ async fn test_scoped_quote_search_isolated_per_book() {
         1,
         "other book holds exactly 1 chunk, got {data:?}"
     );
-    assert!(data[0]["content"]
-        .as_str()
-        .expect("content must be a string")
-        .contains("Cthulhu"));
+    assert!(
+        data[0]["content"]
+            .as_str()
+            .expect("content must be a string")
+            .contains("Cthulhu")
+    );
     harness.cleanup().await;
 }
 
@@ -638,10 +640,12 @@ async fn test_ai_daily_budget_sheds_across_addresses() {
         let body = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
         let json: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["error"]["code"], "AI_RATE_LIMITED");
-        assert!(json["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("per day"));
+        assert!(
+            json["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("per day")
+        );
     }
 
     // Spent guests leave the rest of the ceiling to signed-in readers.
@@ -1153,13 +1157,14 @@ async fn test_quote_card_ownership_split() {
         .expect("Valid request");
     let resp = harness.send_request(req).await;
     assert_eq!(resp.status(), StatusCode::OK);
-    assert!(resp
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .contains("svg"));
+    assert!(
+        resp.headers()
+            .get(header::CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("svg")
+    );
 
     // Intruder: 404 (existence not leaked).
     let other = seed_reader(&harness, &format!("split_{}@baca.local", Uuid::new_v4())).await;
@@ -1679,7 +1684,7 @@ async fn fake_embedder() -> (
     std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
     tokio::task::JoinHandle<()>,
 ) {
-    use axum::{routing::post, Json, Router};
+    use axum::{Json, Router, routing::post};
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let kept = seen.clone();
     let app = Router::new().route(

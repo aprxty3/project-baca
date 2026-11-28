@@ -1,11 +1,11 @@
 //! Heartbeat, streak, and badge endpoints.
 
-use crate::{error::HttpError, middleware::auth::AuthUser, AppState};
+use crate::{AppState, error::HttpError, middleware::auth::AuthUser};
 use axum::{
+    Json, Router,
     extract::{Query, State},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
 use shared::{
     ApiResponse, BadgeDto, ErrorPayload, ReadingHeartbeatRequest, ReadingHeartbeatResponse,

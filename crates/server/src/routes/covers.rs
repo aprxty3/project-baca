@@ -1,13 +1,13 @@
 //! Cover images, served from the covers bucket under the key the worker
 //! stores on the book (`covers/<book uuid>.<ext>`).
 
-use crate::{error::HttpError, AppState};
+use crate::{AppState, error::HttpError};
 use axum::{
+    Router,
     extract::{Path, State},
-    http::{header, HeaderName, HeaderValue, StatusCode},
+    http::{HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
-    Router,
 };
 use shared::AppError;
 use std::sync::Arc;

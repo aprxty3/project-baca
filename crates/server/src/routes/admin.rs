@@ -1,16 +1,16 @@
 //! Curator endpoints: EPUB ingestion, the catalog in every status, the
 //! lifecycle guard, the dead-letter queue, and the drop-off funnel.
 use crate::{
-    error::HttpError,
-    middleware::{require_admin, AuthUser},
     AppState,
+    error::HttpError,
+    middleware::{AuthUser, require_admin},
 };
 use axum::{
+    Json, Router,
     extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
     routing::{delete, get, patch, post},
-    Json, Router,
 };
 use domain::BookStatus;
 use infra::{
@@ -23,7 +23,7 @@ use sea_orm::Set;
 use serde::Deserialize;
 use shared::{
     AdminBookPatchRequest, AdminBookRowDto, ApiResponse, AppError, DlqPageDto,
-    DlqReplayResponseDto, DropOffPointDto, JobStatusDto, UploadBookResponseDto, MAX_EPUB_BYTES,
+    DlqReplayResponseDto, DropOffPointDto, JobStatusDto, MAX_EPUB_BYTES, UploadBookResponseDto,
 };
 use std::str::FromStr;
 use std::sync::Arc;

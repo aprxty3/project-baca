@@ -5,7 +5,7 @@
 //! Usage: `make reembed-chunks` (every book) or
 //! `make reembed-chunks BOOK=<uuid>` (one book).
 
-use infra::{build_embedding_provider, entities::book_chunks, init_db_pool, AppConfig};
+use infra::{AppConfig, build_embedding_provider, entities::book_chunks, init_db_pool};
 use sea_orm::entity::prelude::PgVector;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,

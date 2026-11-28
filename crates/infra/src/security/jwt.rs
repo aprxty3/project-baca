@@ -1,7 +1,7 @@
 //! JWT token creation, verification, and Redis refresh token rotation.
 
 use chrono::Utc;
-use jsonwebtoken::{decode, decode_header, encode, DecodingKey, EncodingKey, Header, Validation};
+use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, decode_header, encode};
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use shared::AppError;
@@ -220,12 +220,11 @@ pub async fn is_user_token_revoked(
         AppError::Internal(format!("Failed to check user revocation in Redis: {e}"))
     })?;
 
-    if let Some(s) = revoked_before_str {
-        if let Ok(revoked_timestamp) = s.parse::<i64>() {
-            if (token_iat as i64) <= revoked_timestamp {
-                return Ok(true);
-            }
-        }
+    if let Some(s) = revoked_before_str
+        && let Ok(revoked_timestamp) = s.parse::<i64>()
+        && (token_iat as i64) <= revoked_timestamp
+    {
+        return Ok(true);
     }
     Ok(false)
 }
@@ -539,12 +538,12 @@ pub async fn validate_and_rotate_refresh_token(
     let session_left = previous
         .as_ref()
         .map(|record| record.created_at + (session_max_days * 86400) as i64 - now);
-    if let (Some(record), Some(left)) = (&previous, session_left) {
-        if left <= 0 {
-            return Ok(RefreshOutcome::Expired {
-                user_id: record.user_id,
-            });
-        }
+    if let (Some(record), Some(left)) = (&previous, session_left)
+        && left <= 0
+    {
+        return Ok(RefreshOutcome::Expired {
+            user_id: record.user_id,
+        });
     }
     // A successor never outlives the session's absolute lifetime.
     let ttl_seconds = session_left.map_or(expiry_days * 86400, |left| {
@@ -675,11 +674,11 @@ pub async fn revoke_refresh_token(
         .map_err(|e| AppError::Internal(format!("Failed to revoke refresh token: {e}")))?;
     let _: Result<(), _> = redis.del(session_key(&hash)).await;
 
-    if let Some(uid_str) = user_id_str {
-        if let Ok(uid) = Uuid::parse_str(&uid_str) {
-            let user_set_key = format!("user_refresh_tokens:{uid}");
-            let _: Result<(), _> = redis.srem(&user_set_key, &hash).await;
-        }
+    if let Some(uid_str) = user_id_str
+        && let Ok(uid) = Uuid::parse_str(&uid_str)
+    {
+        let user_set_key = format!("user_refresh_tokens:{uid}");
+        let _: Result<(), _> = redis.srem(&user_set_key, &hash).await;
     }
 
     Ok(())
@@ -734,10 +733,10 @@ pub async fn revoke_other_user_sessions(
     let user_set_key = format!("user_refresh_tokens:{user_id}");
     let hashes: Vec<String> = redis.smembers(&user_set_key).await.unwrap_or_default();
     for hash in hashes {
-        if let Some(ref keep) = keep_hash {
-            if hash == *keep {
-                continue;
-            }
+        if let Some(ref keep) = keep_hash
+            && hash == *keep
+        {
+            continue;
         }
         let token_key = format!("refresh_token:{hash}");
         let _: Result<(), _> = redis.del(&token_key).await;
@@ -797,9 +796,11 @@ mod tests {
             .expect("rt_<uuid>_<hex>");
         assert!(Uuid::parse_str(uuid).is_ok());
         assert_eq!(suffix.len(), 16);
-        assert!(suffix
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        assert!(
+            suffix
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        );
     }
 
     #[test]

@@ -7,15 +7,15 @@ pub mod middleware;
 pub mod routes;
 
 use axum::{
+    Json, Router,
     body::Body,
     extract::{MatchedPath, State},
-    http::{header, HeaderName, HeaderValue, Request, Response, StatusCode},
+    http::{HeaderName, HeaderValue, Request, Response, StatusCode, header},
     middleware as axum_mw,
     response::IntoResponse,
     routing::get,
-    Json, Router,
 };
-use infra::{init_redis_conn, AppConfig, Argon2Gate, EmbeddingProvider, RedisConn, StorageService};
+use infra::{AppConfig, Argon2Gate, EmbeddingProvider, RedisConn, StorageService, init_redis_conn};
 use sea_orm::DatabaseConnection;
 use shared::*;
 use std::sync::Arc;
@@ -198,8 +198,8 @@ struct ErrorResponsesAddon;
 
 impl utoipa::Modify for ErrorResponsesAddon {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        use utoipa::openapi::{ContentBuilder, ResponseBuilder};
         use utoipa::PartialSchema;
+        use utoipa::openapi::{ContentBuilder, ResponseBuilder};
 
         let error = |description: &str| {
             ResponseBuilder::new()

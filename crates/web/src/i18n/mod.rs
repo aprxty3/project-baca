@@ -7,7 +7,11 @@ const LANG_KEY: &str = "rotaria_lang";
 
 /// (key, Indonesian, English)
 const ENTRIES: &[(&str, &str, &str)] = &[
-    ("tagline", "Sirkulasi buku-buku hebat.", "The circulation of great books."),
+    (
+        "tagline",
+        "Sirkulasi buku-buku hebat.",
+        "The circulation of great books.",
+    ),
     ("nav_home", "Beranda", "Home"),
     ("nav_search", "Cari", "Search"),
     ("nav_shelf", "Rak", "Shelf"),
@@ -23,19 +27,47 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "That file is not an EPUB we can read. Check it and upload again.",
     ),
     ("retry", "Coba lagi", "Try again"),
-    ("load_failed", "Katalog tidak dapat dimuat.", "The catalog could not be loaded."),
-    ("book_load_failed", "Buku tidak dapat dimuat.", "The book could not be loaded."),
-    ("chapter_load_failed", "Bab ini belum bisa dimuat.", "This chapter could not be loaded yet."),
-    ("page_range", "Halaman {a}\u{2013}{b} dari {n}", "Pages {a}\u{2013}{b} of {n}"),
-    ("book_finished_title", "Kamu menamatkan buku ini.", "You finished this book."),
+    (
+        "load_failed",
+        "Katalog tidak dapat dimuat.",
+        "The catalog could not be loaded.",
+    ),
+    (
+        "book_load_failed",
+        "Buku tidak dapat dimuat.",
+        "The book could not be loaded.",
+    ),
+    (
+        "chapter_load_failed",
+        "Bab ini belum bisa dimuat.",
+        "This chapter could not be loaded yet.",
+    ),
+    (
+        "page_range",
+        "Halaman {a}\u{2013}{b} dari {n}",
+        "Pages {a}\u{2013}{b} of {n}",
+    ),
+    (
+        "book_finished_title",
+        "Kamu menamatkan buku ini.",
+        "You finished this book.",
+    ),
     (
         "book_finished_body",
         "{title} sudah kamu baca sampai halaman terakhir. Simpan kutipan yang paling membekas, atau pilih bacaan berikutnya.",
         "You have read {title} to its last page. Keep the quotes that stayed with you, or choose what to read next.",
     ),
     ("next_book", "Cari buku berikutnya", "Find your next book"),
-    ("see_all_catalog", "Lihat semua katalog", "See the whole catalog"),
-    ("shelf_empty_title", "Rakmu masih kosong.", "Your shelf is still empty."),
+    (
+        "see_all_catalog",
+        "Lihat semua katalog",
+        "See the whole catalog",
+    ),
+    (
+        "shelf_empty_title",
+        "Rakmu masih kosong.",
+        "Your shelf is still empty.",
+    ),
     (
         "shelf_empty_body",
         "Pilih satu buku; posisi baca, kutipan, dan unduhanmu akan tersusun di sini.",
@@ -47,20 +79,36 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "No book in progress yet.",
     ),
     ("browse_catalog", "Jelajahi katalog", "Browse the catalog"),
-    ("page_missing", "Halaman ini belum tertulis.", "This page has not been written yet."),
+    (
+        "page_missing",
+        "Halaman ini belum tertulis.",
+        "This page has not been written yet.",
+    ),
     (
         "page_missing_hint",
         "Tautannya mungkin usang atau bukunya sudah diarsipkan. Katalog selalu terbuka.",
         "The link may be stale or the book archived. The catalog is always open.",
     ),
-    ("read_again", "Baca lagi dari awal", "Read again from the start"),
+    (
+        "read_again",
+        "Baca lagi dari awal",
+        "Read again from the start",
+    ),
     ("catalog", "Katalog", "Catalog"),
     ("how_it_works", "Cara kerja", "How it works"),
     ("sign_in", "Masuk", "Sign In"),
     ("sign_out", "Keluar", "Sign out"),
     ("register", "Daftar", "Register"),
-    ("theme_to_paper", "Ganti ke tema Kertas", "Switch to the Paper theme"),
-    ("theme_to_espresso", "Ganti ke tema Espresso", "Switch to the Espresso theme"),
+    (
+        "theme_to_paper",
+        "Ganti ke tema Kertas",
+        "Switch to the Paper theme",
+    ),
+    (
+        "theme_to_espresso",
+        "Ganti ke tema Espresso",
+        "Switch to the Espresso theme",
+    ),
     ("language", "Bahasa", "Language"),
     (
         "hero_sub",
@@ -84,7 +132,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("chip_id", "Bahasa Indonesia", "Indonesian"),
     ("chip_en", "English", "English"),
     ("chip_short", "Di bawah 2 jam", "Under 2 hours"),
-    ("continue_reading", "Lanjutkan bacaanmu", "Pick up where you left off"),
+    (
+        "continue_reading",
+        "Lanjutkan bacaanmu",
+        "Pick up where you left off",
+    ),
     ("resume", "Lanjutkan", "Resume"),
     (
         "recap_range",
@@ -99,7 +151,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("headline_resume_b", "yang kemarin?", "where you left off?"),
     ("headline_fresh_a", "Mau membaca ", "What shall we "),
     ("headline_fresh_b", "apa hari ini?", "read today?"),
-    ("plate_caption", "Plat I \u{2014} Perpustakaan", "Plate I \u{2014} The Library"),
+    (
+        "plate_caption",
+        "Plat I \u{2014} Perpustakaan",
+        "Plate I \u{2014} The Library",
+    ),
     (
         "plate_alt",
         "Pembaca memanjat tangga perpustakaan, ilustrasi etsa pena",
@@ -117,7 +173,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("leading_tight", "Rapat", "Tight"),
     ("leading_normal", "Normal", "Normal"),
     ("leading_loose", "Renggang", "Loose"),
-    ("reader_since", "Pembaca sejak {date}", "Reader since {date}"),
+    (
+        "reader_since",
+        "Pembaca sejak {date}",
+        "Reader since {date}",
+    ),
     ("xp", "{n} XP", "{n} XP"),
     ("quotes_all", "Semua ({n})", "All ({n})"),
     ("saved_count", "{n} tersimpan luring", "{n} saved offline"),
@@ -142,9 +202,21 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("chapter_here", "sedang kamu baca", "reading now"),
     ("chapter_read", "sudah kamu lewati", "read"),
     ("book_search", "Cari di buku ini", "Search this book"),
-    ("book_search_ph", "Kata atau frasa dari halamannya", "A word or phrase from its pages"),
-    ("book_search_none", "Belum ada halaman yang memuat kata itu.", "No page holds those words."),
-    ("book_search_offline", "Dicari di salinan pada perangkatmu.", "Searched in the copy on your device."),
+    (
+        "book_search_ph",
+        "Kata atau frasa dari halamannya",
+        "A word or phrase from its pages",
+    ),
+    (
+        "book_search_none",
+        "Belum ada halaman yang memuat kata itu.",
+        "No page holds those words.",
+    ),
+    (
+        "book_search_offline",
+        "Dicari di salinan pada perangkatmu.",
+        "Searched in the copy on your device.",
+    ),
     ("chapter_end_title", "Bab {n} usai", "Chapter {n} finished"),
     (
         "chapter_end_body",
@@ -160,27 +232,51 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("last_read", "Terakhir dibaca", "Last read"),
     ("start_reading", "Mulai membaca", "Start reading"),
     ("continue_chapter", "Lanjutkan Bab", "Continue Chapter"),
-    ("save_offline", "Simpan untuk dibaca luring", "Save for offline reading"),
-    ("saved_offline", "Tersimpan di perangkat", "Saved on this device"),
-    ("saved_books_device", "Tersimpan di perangkat ini", "Saved on this device"),
+    (
+        "save_offline",
+        "Simpan untuk dibaca luring",
+        "Save for offline reading",
+    ),
+    (
+        "saved_offline",
+        "Tersimpan di perangkat",
+        "Saved on this device",
+    ),
+    (
+        "saved_books_device",
+        "Tersimpan di perangkat ini",
+        "Saved on this device",
+    ),
     ("saving", "Menyimpan…", "Saving…"),
     ("quote_finder", "Cari kutipan", "Find a quote"),
     ("atomic_cards", "Kartu insight", "Insight cards"),
     ("how_head_a", "Apa yang bisa Rotaria ", "What can Rotaria "),
     ("how_head_b", "lakukan?", "do?"),
-    ("feature_1_t", "Membaca tanpa gangguan", "Read without distraction"),
+    (
+        "feature_1_t",
+        "Membaca tanpa gangguan",
+        "Read without distraction",
+    ),
     (
         "feature_1_d",
         "Halaman dibalik dengan sentuhan, posisi tersimpan sendiri, dan buku dapat diunduh untuk dibaca di perjalanan.",
         "Pages turn with a touch, your place keeps itself, and books can be downloaded for the road.",
     ),
-    ("feature_2_t", "Rekap tanpa bocoran", "Recaps without spoilers"),
+    (
+        "feature_2_t",
+        "Rekap tanpa bocoran",
+        "Recaps without spoilers",
+    ),
     (
         "feature_2_d",
         "Kembali setelah lama berhenti? Ringkasan bab-bab sebelumnya menyusul, tanpa membocorkan bab berikutnya.",
         "Back after a long pause? A summary of the chapters behind you follows, never the ones ahead.",
     ),
-    ("feature_3_t", "Mencari kutipan dari ingatan", "Find a quote from memory"),
+    (
+        "feature_3_t",
+        "Mencari kutipan dari ingatan",
+        "Find a quote from memory",
+    ),
     (
         "feature_3_d",
         "Tulis suasananya, bukan kata persisnya. Kutipan ditemukan, lalu menjadi kartu yang siap dibagikan.",
@@ -191,10 +287,18 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "Rotaria — sirkulasi buku domain publik. Sumber: Standard Ebooks, Project Gutenberg, Wikisource.",
         "Rotaria — public domain books in circulation. Sources: Standard Ebooks, Project Gutenberg, Wikisource.",
     ),
-    ("footer_rights", "Hak cipta dilindungi.", "All rights reserved."),
+    (
+        "footer_rights",
+        "Hak cipta dilindungi.",
+        "All rights reserved.",
+    ),
     ("auth_title_login", "Masuk ke Rotaria", "Sign in to Rotaria"),
     ("auth_title_register", "Buat akun", "Create an account"),
-    ("auth_title_otp", "Periksa kotak masukmu", "Check your inbox"),
+    (
+        "auth_title_otp",
+        "Periksa kotak masukmu",
+        "Check your inbox",
+    ),
     (
         "auth_otp_hint",
         "Kami mengirim kode enam digit ke {email}. Kode berlaku sepuluh menit.",
@@ -203,14 +307,26 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("auth_name", "Nama tampilan", "Display name"),
     ("auth_email", "Surel", "Email"),
     ("auth_password", "Kata sandi", "Password"),
-    ("auth_password_hint", "Minimal 8 karakter", "At least 8 characters"),
+    (
+        "auth_password_hint",
+        "Minimal 8 karakter",
+        "At least 8 characters",
+    ),
     ("auth_otp", "Kode verifikasi", "Verification code"),
     ("auth_continue", "Lanjutkan", "Continue"),
     ("auth_working", "Sebentar…", "One moment…"),
     ("cancel", "Batal", "Cancel"),
     ("close", "Tutup", "Close"),
-    ("auth_switch_register", "Belum punya akun? Daftar", "No account yet? Register"),
-    ("auth_switch_login", "Sudah punya akun? Masuk", "Already have an account? Sign in"),
+    (
+        "auth_switch_register",
+        "Belum punya akun? Daftar",
+        "No account yet? Register",
+    ),
+    (
+        "auth_switch_login",
+        "Sudah punya akun? Masuk",
+        "Already have an account? Sign in",
+    ),
     (
         "auth_login_failed",
         "Surel atau kata sandi tidak cocok. Belum verifikasi? Daftar ulang untuk menerima kode baru.",
@@ -225,9 +341,21 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("reader_back", "Kembali ke halaman buku", "Back to the book"),
     ("reader_settings", "Pengaturan tampilan", "Display settings"),
     ("page_of", "Halaman {a} dari {b}", "Page {a} of {b}"),
-    ("minutes_left", "~{n} menit lagi di bab ini", "~{n} minutes left in this chapter"),
-    ("minutes_left_one", "~{n} menit lagi di bab ini", "~{n} minute left in this chapter"),
-    ("chapter_last_page", "Halaman terakhir bab ini", "Last page of this chapter"),
+    (
+        "minutes_left",
+        "~{n} menit lagi di bab ini",
+        "~{n} minutes left in this chapter",
+    ),
+    (
+        "minutes_left_one",
+        "~{n} menit lagi di bab ini",
+        "~{n} minute left in this chapter",
+    ),
+    (
+        "chapter_last_page",
+        "Halaman terakhir bab ini",
+        "Last page of this chapter",
+    ),
     ("offline_copy", "salinan luring", "offline copy"),
     ("queued", "{n} menunggu sinkron", "{n} awaiting sync"),
     ("theme_paper", "Kertas", "Paper"),
@@ -238,7 +366,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("prev_chapter", "Bab sebelumnya", "Previous chapter"),
     ("next_page", "Halaman berikutnya", "Next page"),
     ("prev_page", "Halaman sebelumnya", "Previous page"),
-    ("toggle_menu", "Tampilkan atau sembunyikan menu", "Show or hide the menu"),
+    (
+        "toggle_menu",
+        "Tampilkan atau sembunyikan menu",
+        "Show or hide the menu",
+    ),
     ("chapter_end", "Akhir bab", "End of chapter"),
     (
         "book_end",
@@ -246,10 +378,18 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "The end. Thank you for reading to the last page.",
     ),
     ("recap_title", "Cerita sejauh ini", "The story so far"),
-    ("recap_note", "Tanpa bocoran bab berikutnya.", "No spoilers for what lies ahead."),
+    (
+        "recap_note",
+        "Tanpa bocoran bab berikutnya.",
+        "No spoilers for what lies ahead.",
+    ),
     ("key_concepts", "Gagasan utama", "Key ideas"),
     ("notable_quotes", "Kutipan penting", "Notable quotes"),
-    ("historical_context", "Konteks sejarah", "Historical context"),
+    (
+        "historical_context",
+        "Konteks sejarah",
+        "Historical context",
+    ),
     ("key_characters", "Tokoh", "Characters"),
     (
         "not_generated",
@@ -275,7 +415,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("quote_save", "Simpan", "Save"),
     ("quote_saved", "Tersimpan", "Saved"),
     ("quote_share", "Bagikan kartu", "Share card"),
-    ("quote_saved_device", "Tersimpan di perangkat ini", "Saved on this device"),
+    (
+        "quote_saved_device",
+        "Tersimpan di perangkat ini",
+        "Saved on this device",
+    ),
     (
         "quote_guest_hint",
         "Kutipan tersimpan di perangkat ini. Masuk untuk menyatukannya ke akunmu.",
@@ -289,8 +433,16 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "Sign in to see your shelf, streaks, and saved quotes.",
     ),
     ("back_to_catalog", "Kembali ke katalog", "Back to catalog"),
-    ("streak_days", "{n} hari berturut-turut", "{n} days in a row"),
-    ("streak_days_one", "{n} hari berturut-turut", "{n} day in a row"),
+    (
+        "streak_days",
+        "{n} hari berturut-turut",
+        "{n} days in a row",
+    ),
+    (
+        "streak_days_one",
+        "{n} hari berturut-turut",
+        "{n} day in a row",
+    ),
     (
         "streak_hint",
         "Baca lima menit hari ini untuk menjaga streak.",
@@ -298,24 +450,64 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ),
     ("badges", "Lencana", "Badges"),
     ("saved_quotes", "Kutipan tersimpan", "Saved quotes"),
-    ("offline_books", "Tersimpan di perangkat", "Saved on this device"),
+    (
+        "offline_books",
+        "Tersimpan di perangkat",
+        "Saved on this device",
+    ),
     ("sessions", "Sesi dan keamanan", "Sessions and security"),
-    ("current_password", "Kata sandi saat ini", "Current password"),
-    ("current_password_wrong", "Kata sandi lamamu tidak cocok.", "Your current password does not match."),
+    (
+        "current_password",
+        "Kata sandi saat ini",
+        "Current password",
+    ),
+    (
+        "current_password_wrong",
+        "Kata sandi lamamu tidak cocok.",
+        "Your current password does not match.",
+    ),
     ("new_password", "Kata sandi baru", "New password"),
-    ("revoke_others", "Keluarkan sesi di perangkat lain", "Sign out other devices"),
+    (
+        "revoke_others",
+        "Keluarkan sesi di perangkat lain",
+        "Sign out other devices",
+    ),
     ("change_password", "Ganti kata sandi", "Change password"),
-    ("password_changed", "Kata sandi diperbarui.", "Password updated."),
-    ("revoke_all", "Keluar dari semua perangkat", "Sign out everywhere"),
-    ("revoke_others_now", "Keluarkan perangkat lain", "Sign out other devices"),
-    ("others_revoked", "Perangkat lain sudah dikeluarkan.", "Other devices signed out."),
+    (
+        "password_changed",
+        "Kata sandi diperbarui.",
+        "Password updated.",
+    ),
+    (
+        "revoke_all",
+        "Keluar dari semua perangkat",
+        "Sign out everywhere",
+    ),
+    (
+        "revoke_others_now",
+        "Keluarkan perangkat lain",
+        "Sign out other devices",
+    ),
+    (
+        "others_revoked",
+        "Perangkat lain sudah dikeluarkan.",
+        "Other devices signed out.",
+    ),
     ("devices", "Perangkat yang masuk", "Signed-in devices"),
     ("this_device", "Perangkat ini", "This device"),
     ("unknown_device", "Perangkat tak dikenal", "Unknown device"),
     ("last_seen", "Terakhir aktif {t}", "Last active {t}"),
     ("sign_out_device", "Keluarkan", "Sign out"),
-    ("device_revoked", "Perangkat dikeluarkan.", "Device signed out."),
-    ("confirm_again", "Ketuk lagi untuk konfirmasi", "Tap again to confirm"),
+    (
+        "device_revoked",
+        "Perangkat dikeluarkan.",
+        "Device signed out.",
+    ),
+    (
+        "confirm_again",
+        "Ketuk lagi untuk konfirmasi",
+        "Tap again to confirm",
+    ),
     ("member_since", "Pembaca sejak", "Reader since"),
     (
         "no_badges",
@@ -328,24 +520,44 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "No quotes yet. Find one with quote search on a book page.",
     ),
     ("admin_title", "Kurasi naskah", "Curate manuscripts"),
-    ("admin_upload", "Unggah EPUB domain publik", "Upload a public domain EPUB"),
-    ("admin_drop", "Pilih berkas .epub (maks 50 MB)", "Choose an .epub file (max 50 MB)"),
+    (
+        "admin_upload",
+        "Unggah EPUB domain publik",
+        "Upload a public domain EPUB",
+    ),
+    (
+        "admin_drop",
+        "Pilih berkas .epub (maks 50 MB)",
+        "Choose an .epub file (max 50 MB)",
+    ),
     (
         "admin_too_large",
         "Berkas ini lebih dari 50 MB, batas satu unggahan.",
         "This file is over 50 MB, the limit for one upload.",
     ),
-    ("untitled_pending", "Judul menyusul dari EPUB", "Title to come from the EPUB"),
+    (
+        "untitled_pending",
+        "Judul menyusul dari EPUB",
+        "Title to come from the EPUB",
+    ),
     (
         "admin_title_field",
         "Judul (kosongkan untuk memakai judul EPUB)",
         "Title (leave blank to use the EPUB's)",
     ),
-    ("admin_author_field", "Penulis (opsional)", "Author (optional)"),
+    (
+        "admin_author_field",
+        "Penulis (opsional)",
+        "Author (optional)",
+    ),
     ("admin_queue", "Antrekan pemrosesan", "Queue for processing"),
     ("admin_uploading", "Mengunggah…", "Uploading…"),
     ("admin_job", "Pekerjaan", "Job"),
-    ("admin_choose_first", "Pilih berkas .epub dahulu.", "Choose an .epub file first."),
+    (
+        "admin_choose_first",
+        "Pilih berkas .epub dahulu.",
+        "Choose an .epub file first.",
+    ),
     ("job_queued", "Antre", "Queued"),
     ("job_parsing", "Membaca EPUB", "Parsing"),
     ("job_chunking", "Memotong bab", "Chunking"),
@@ -353,8 +565,16 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("job_summarizing", "Merangkum", "Summarizing"),
     ("job_published", "Terbit", "Published"),
     ("job_failed", "Gagal", "Failed"),
-    ("job_retrying", "Percobaan {n} gagal, akan dicoba lagi otomatis.", "Attempt {n} failed; it will be retried."),
-    ("admin_forbidden", "Halaman ini untuk kurator.", "This page is for curators."),
+    (
+        "job_retrying",
+        "Percobaan {n} gagal, akan dicoba lagi otomatis.",
+        "Attempt {n} failed; it will be retried.",
+    ),
+    (
+        "admin_forbidden",
+        "Halaman ini untuk kurator.",
+        "This page is for curators.",
+    ),
     ("admin_desk", "Meja kurator", "Curator desk"),
     ("tab_manuscripts", "Naskah", "Manuscripts"),
     ("tab_queue", "Antrean", "Queue"),
@@ -364,7 +584,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ("status_published", "Terbit", "Published"),
     ("status_archived", "Arsip", "Archived"),
     ("archive", "Arsipkan", "Archive"),
-    ("archived_done", "Naskah diarsipkan.", "Manuscript archived."),
+    (
+        "archived_done",
+        "Naskah diarsipkan.",
+        "Manuscript archived.",
+    ),
     ("chunks_count", "{n} potongan", "{n} chunks"),
     ("chunks_count_one", "{n} potongan", "{n} chunk"),
     (
@@ -380,16 +604,32 @@ const ENTRIES: &[(&str, &str, &str)] = &[
     ),
     ("replay", "Ulangi", "Replay"),
     ("dismiss", "Tutup", "Dismiss"),
-    ("dismissed", "Entri ditutup dan tidak akan diulang.", "Entry dismissed; it will not run again."),
-    ("dlq_book_gone", "Bukunya sudah tidak ada", "The book is gone"),
+    (
+        "dismissed",
+        "Entri ditutup dan tidak akan diulang.",
+        "Entry dismissed; it will not run again.",
+    ),
+    (
+        "dlq_book_gone",
+        "Bukunya sudah tidak ada",
+        "The book is gone",
+    ),
     ("restore", "Terbitkan lagi", "Publish again"),
-    ("restored", "Naskah terbit lagi.", "Manuscript published again."),
+    (
+        "restored",
+        "Naskah terbit lagi.",
+        "Manuscript published again.",
+    ),
     (
         "restore_unfinished",
         "Naskah ini diarsipkan sebelum selesai diproses; unggah ulang EPUB-nya.",
         "This manuscript was archived before ingestion finished; upload the EPUB again.",
     ),
-    ("replayed", "Pekerjaan diantrekan ulang.", "Job queued again."),
+    (
+        "replayed",
+        "Pekerjaan diantrekan ulang.",
+        "Job queued again.",
+    ),
     (
         "replay_expired",
         "Catatan pekerjaan sudah kedaluwarsa; unggah ulang EPUB-nya.",
@@ -419,7 +659,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "Kamu sedang luring. Buku yang tersimpan tetap bisa dibaca.",
         "You are offline. Saved books remain readable.",
     ),
-    ("not_found", "Naskah tidak ditemukan.", "Manuscript not found."),
+    (
+        "not_found",
+        "Naskah tidak ditemukan.",
+        "Manuscript not found.",
+    ),
     (
         "rate_limited",
         "Terlalu banyak permintaan dalam waktu singkat. Coba lagi dalam {t}.",
@@ -581,7 +825,11 @@ const ENTRIES: &[(&str, &str, &str)] = &[
         "Rotaria \u{2014} Sirkulasi Buku-Buku Hebat",
         "Rotaria \u{2014} The Circulation of Great Books",
     ),
-    ("doc_title_missing", "Halaman tidak ditemukan", "Page not found"),
+    (
+        "doc_title_missing",
+        "Halaman tidak ditemukan",
+        "Page not found",
+    ),
     ("unit_minutes", "menit", "minutes"),
     ("unit_seconds", "detik", "seconds"),
     ("hours", "jam", "h"),
@@ -739,12 +987,11 @@ impl Lang {
     }
 
     pub fn document_lang(self) {
-        if let Some(window) = web_sys::window() {
-            if let Some(doc) = window.document() {
-                if let Some(el) = doc.document_element() {
-                    let _ = el.set_attribute("lang", if self == Lang::Id { "id" } else { "en" });
-                }
-            }
+        if let Some(window) = web_sys::window()
+            && let Some(doc) = window.document()
+            && let Some(el) = doc.document_element()
+        {
+            let _ = el.set_attribute("lang", if self == Lang::Id { "id" } else { "en" });
         }
     }
 }
