@@ -877,7 +877,7 @@ async fn seed_paragraphs(harness: &TestHarness, book_id: Uuid, texts: &[&str]) {
         harness
             .state
             .db
-            .execute(sea_orm::Statement::from_sql_and_values(
+            .execute_raw(sea_orm::Statement::from_sql_and_values(
                 sea_orm::DatabaseBackend::Postgres,
                 "INSERT INTO chapter_paragraphs (book_id, chapter_number, n, text, folded) VALUES ($1, 1, $2, $3, lower($3))",
                 [book_id.into(), (n as i32 + 1).into(), (*text).into()],
@@ -1062,7 +1062,7 @@ async fn test_catalog_page_plan_reads_the_index_without_a_sort() {
         // A small dev table makes a sort cheap; with sorting penalised, a plan
         // still sorts only when the order is one the index cannot give.
         for switch in ["enable_seqscan", "enable_bitmapscan", "enable_sort"] {
-            txn.execute(Statement::from_string(
+            txn.execute_raw(Statement::from_string(
                 backend,
                 format!("SET LOCAL {switch} = OFF"),
             ))
@@ -1070,7 +1070,7 @@ async fn test_catalog_page_plan_reads_the_index_without_a_sort() {
             .expect("planner switch");
         }
         let plan: String = txn
-            .query_all(Statement::from_string(backend, format!("EXPLAIN {sql}")))
+            .query_all_raw(Statement::from_string(backend, format!("EXPLAIN {sql}")))
             .await
             .expect("EXPLAIN")
             .iter()

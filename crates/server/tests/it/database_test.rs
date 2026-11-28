@@ -422,7 +422,7 @@ async fn test_db_index_query_plan_verification() {
     let rows = harness
         .state
         .db
-        .query_all(catalog_check)
+        .query_all_raw(catalog_check)
         .await
         .expect("Query pg_indexes failed");
     assert!(
@@ -432,7 +432,7 @@ async fn test_db_index_query_plan_verification() {
 
     // Begin transaction and disable seqscan to verify index path usability
     let txn = harness.state.db.begin().await.expect("Begin txn failed");
-    txn.execute(Statement::from_string(
+    txn.execute_raw(Statement::from_string(
         harness.state.db.get_database_backend(),
         "SET LOCAL enable_seqscan = OFF;",
     ))
@@ -444,7 +444,7 @@ async fn test_db_index_query_plan_verification() {
         "EXPLAIN (FORMAT TEXT) SELECT * FROM users WHERE email = 'benchmark@test.local';",
     );
     let query_result = txn
-        .query_all(explain_stmt)
+        .query_all_raw(explain_stmt)
         .await
         .expect("EXPLAIN query failed");
 
@@ -479,7 +479,7 @@ async fn test_db_catalog_default_pagination_index_plan() {
     // filter index and sort six rows.
     let txn = harness.state.db.begin().await.expect("Begin txn failed");
     for switch in ["enable_seqscan", "enable_bitmapscan", "enable_sort"] {
-        txn.execute(Statement::from_string(
+        txn.execute_raw(Statement::from_string(
             harness.state.db.get_database_backend(),
             format!("SET LOCAL {switch} = OFF;"),
         ))
@@ -492,7 +492,7 @@ async fn test_db_catalog_default_pagination_index_plan() {
         "EXPLAIN (FORMAT TEXT) SELECT id, title, author, publication_year FROM books WHERE status = 'published' ORDER BY publication_year DESC NULLS LAST, id ASC LIMIT 20;",
     );
     let query_result = txn
-        .query_all(explain_stmt)
+        .query_all_raw(explain_stmt)
         .await
         .expect("EXPLAIN query failed");
 
@@ -540,7 +540,7 @@ async fn test_db_foreign_key_and_optimized_index_coverage() {
         let rows = harness
             .state
             .db
-            .query_all(query)
+            .query_all_raw(query)
             .await
             .expect("Query pg_indexes failed");
         assert!(
@@ -607,10 +607,10 @@ async fn test_db_tldr_cache_unique_per_chapter_and_type() {
             [book_id.into(), chapter_id.into(), content.to_string().into()],
         )
     };
-    db.execute(insert(r#"{"summary":"first"}"#))
+    db.execute_raw(insert(r#"{"summary":"first"}"#))
         .await
         .expect("first row");
-    let twin = db.execute(insert(r#"{"summary":"twin"}"#)).await;
+    let twin = db.execute_raw(insert(r#"{"summary":"twin"}"#)).await;
     assert!(
         twin.map_err(|e| e.to_string())
             .unwrap_err()
@@ -630,9 +630,11 @@ async fn test_db_tldr_cache_unique_per_chapter_and_type() {
             r#"{"summary":"replayed"}"#.to_string().into(),
         ],
     );
-    db.execute(upsert).await.expect("replay upserts in place");
+    db.execute_raw(upsert)
+        .await
+        .expect("replay upserts in place");
     let count = db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres,
             "SELECT COUNT(*)::bigint AS n, MAX(model_version) AS v FROM tldr_cache WHERE book_id = $1",
             [book_id.into()],
@@ -684,7 +686,7 @@ async fn test_db_in_book_search_uses_the_trigram_index() {
     .await
     .expect("seed the book");
     let rows = txn
-        .query_all(Statement::from_string(
+        .query_all_raw(Statement::from_string(
             harness.state.db.get_database_backend(),
             format!(
                 "EXPLAIN (FORMAT TEXT) SELECT p.chapter_number, c.title, p.n, p.text \

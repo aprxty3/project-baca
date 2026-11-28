@@ -75,8 +75,7 @@ async fn probe_health(app: axum::Router) -> (StatusCode, serde_json::Value, Dura
 
 #[tokio::test]
 async fn test_reliability_disconnected_database_fallback() {
-    let (status, body, _) =
-        probe_health(app_on(DatabaseConnection::Disconnected, LIVE_REDIS)).await;
+    let (status, body, _) = probe_health(app_on(DatabaseConnection::default(), LIVE_REDIS)).await;
 
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["success"], true, "503 keeps the same envelope: {body}");

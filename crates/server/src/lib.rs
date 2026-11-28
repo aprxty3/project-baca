@@ -390,7 +390,10 @@ pub async fn security_headers_middleware(
     tag = "System & Health"
 )]
 pub async fn health_check(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let db_attached = !matches!(state.db, DatabaseConnection::Disconnected);
+    let db_attached = !matches!(
+        state.db.inner,
+        sea_orm::DatabaseConnectionType::Disconnected
+    );
     let (http_status, status) = if db_attached {
         (StatusCode::OK, "healthy")
     } else {

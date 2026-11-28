@@ -2,8 +2,8 @@
 
 use sea_orm::sea_query::NullOrdering;
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseBackend, DatabaseConnection, EntityTrait, FromQueryResult,
-    Order, QueryFilter, QueryOrder, QuerySelect, Select, Statement, Value,
+    ColumnTrait, Condition, DatabaseBackend, DatabaseConnection, EntityTrait, ExprTrait,
+    FromQueryResult, Order, QueryFilter, QueryOrder, QuerySelect, Select, Statement, Value,
 };
 use shared::{
     AdminBookRowDto, AppError, BookCatalogQuery, BookDetailDto, BookSearchQuery,
@@ -575,7 +575,7 @@ pub async fn chapter_dropoff(
         .into_iter()
         .map(|r| {
             let drop_off_pct = if baseline > 0 {
-                ((baseline - r.reached).max(0) as f32 / baseline as f32) * 100.0
+                (std::cmp::max(baseline - r.reached, 0) as f32 / baseline as f32) * 100.0
             } else {
                 0.0
             };
@@ -746,9 +746,8 @@ pub async fn get_book_status(db: &DatabaseConnection, book_id: Uuid) -> Result<S
 fn is_lock_timeout(error: &sea_orm::DbErr) -> bool {
     use sea_orm::{sqlx, DbErr, RuntimeErr};
     match error {
-        DbErr::Exec(RuntimeErr::SqlxError(sqlx::Error::Database(db)))
-        | DbErr::Query(RuntimeErr::SqlxError(sqlx::Error::Database(db))) => {
-            db.code().as_deref() == Some("55P03")
+        DbErr::Exec(RuntimeErr::SqlxError(e)) | DbErr::Query(RuntimeErr::SqlxError(e)) => {
+            matches!(e.as_ref(), sqlx::Error::Database(db) if db.code().as_deref() == Some("55P03"))
         }
         _ => false,
     }

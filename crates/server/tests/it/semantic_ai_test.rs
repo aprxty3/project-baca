@@ -1188,7 +1188,10 @@ async fn test_quote_card_ownership_split() {
 #[tokio::test]
 async fn test_insights_unknown_book_returns_404() {
     let harness = TestHarness::new().await;
-    if matches!(harness.state.db, sea_orm::DatabaseConnection::Disconnected) {
+    if matches!(
+        harness.state.db.inner,
+        sea_orm::DatabaseConnectionType::Disconnected
+    ) {
         panic!("live DB required (db-up), no silent pass");
     }
     let ghost = Uuid::new_v4();
@@ -1359,7 +1362,7 @@ async fn plant_quotes_spaced(
     harness
         .state
         .db
-        .execute(Statement::from_sql_and_values(
+        .execute_raw(Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres,
             "INSERT INTO saved_quotes (id, user_id, book_id, chapter_id, quote_text, created_at)
              SELECT gen_random_uuid(), $1, $2, $3, 'Planted quote ' || g, NOW() - g * $5 * INTERVAL '1 second'
@@ -1558,7 +1561,7 @@ async fn test_a_batch_crossing_the_quota_saves_nothing() {
     let kept = harness
         .state
         .db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             sea_orm::DatabaseBackend::Postgres,
             "SELECT COUNT(*) AS kept FROM saved_quotes WHERE user_id = $1",
             [seeded.user_id.into()],

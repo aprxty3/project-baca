@@ -288,7 +288,7 @@ async fn test_perf_in_book_search_on_an_8_mb_book() {
         .await
         .expect("vacuum");
     let bytes: i64 = db
-        .query_one(sea_orm::Statement::from_string(
+        .query_one_raw(sea_orm::Statement::from_string(
             sea_orm::DatabaseBackend::Postgres,
             format!("SELECT sum(length(text))::int8 AS b FROM chapter_paragraphs WHERE book_id = '{book_id}'"),
         ))
