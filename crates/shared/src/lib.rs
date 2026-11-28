@@ -975,7 +975,9 @@ mod tests {
     fn folding_matches_the_worker() {
         // The same literal is asserted for the worker's fold_for_search.
         assert_eq!(
-            fold_for_search("\u{0130}STANBUL \u{039F}\u{0394}\u{03A5}\u{03A3}\u{03A3}\u{0395}\u{03A5}\u{03A3} \u{03C2}"),
+            fold_for_search(
+                "\u{0130}STANBUL \u{039F}\u{0394}\u{03A5}\u{03A3}\u{03A3}\u{0395}\u{03A5}\u{03A3} \u{03C2}"
+            ),
             "istanbul \u{03BF}\u{03B4}\u{03C5}\u{03C3}\u{03C3}\u{03B5}\u{03C5}\u{03C3} \u{03C3}"
         );
     }

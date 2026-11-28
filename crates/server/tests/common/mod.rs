@@ -1,13 +1,13 @@
 //! Common test utilities, test harness, and app factories for Project Baca.
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, Response, StatusCode};
-use axum::Router;
 use infra::entities::{books, tags, users};
-use infra::{build_embedding_provider, init_db_pool, init_redis_client, AiConfig, AppConfig};
+use infra::{AiConfig, AppConfig, build_embedding_provider, init_db_pool, init_redis_client};
 use redis::AsyncCommands;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-use server::{create_app, AppState};
+use server::{AppState, create_app};
 use shared::{SignupRequest, VerifyOtpRequest};
 use std::sync::{Arc, Mutex};
 use tokio::net::{TcpListener, TcpStream};

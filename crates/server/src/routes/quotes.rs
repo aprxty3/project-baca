@@ -1,27 +1,28 @@
 //! Quote search, saved quotes, and vintage card endpoints.
 
 use crate::routes::pages::escape_html;
-use crate::{error::HttpError, middleware::AuthUser, AppState};
+use crate::{AppState, error::HttpError, middleware::AuthUser};
 use axum::{
+    Json, Router,
     extract::{Path, Query, State},
-    http::{header, StatusCode},
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
 };
 use infra::{
-    chapter_quote_text, get_book_by_id, get_chapter_book_id, get_saved_quote_by_id,
-    list_saved_quotes as repo_list_saved_quotes, quote_in_text, save_quote as repo_save_quote,
-    save_quotes_batch as repo_save_quotes_batch, search_quotes_by_embedding, QuoteSaveOutcome,
+    QuoteSaveOutcome, chapter_quote_text, get_book_by_id, get_chapter_book_id,
+    get_saved_quote_by_id, list_saved_quotes as repo_list_saved_quotes, quote_in_text,
+    save_quote as repo_save_quote, save_quotes_batch as repo_save_quotes_batch,
+    search_quotes_by_embedding,
 };
 use sea_orm::DatabaseConnection;
 use shared::{
-    ApiResponse, AppError, QuoteSearchRequest, QuoteSearchResultDto, SaveQuoteOutcomeDto,
-    SaveQuoteRequest, SaveQuotesBatchRequest, SaveQuotesBatchResponseDto, SavedQuoteResponseDto,
-    SavedQuotesQuery, SAVED_QUOTES_PAGE,
+    ApiResponse, AppError, QuoteSearchRequest, QuoteSearchResultDto, SAVED_QUOTES_PAGE,
+    SaveQuoteOutcomeDto, SaveQuoteRequest, SaveQuotesBatchRequest, SaveQuotesBatchResponseDto,
+    SavedQuoteResponseDto, SavedQuotesQuery,
 };
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use uuid::Uuid;
 use validator::Validate;

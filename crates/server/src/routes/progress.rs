@@ -1,18 +1,18 @@
 //! Reading progress and guest reconciliation endpoints.
 
-use crate::{error::HttpError, middleware::auth::AuthUser, AppState};
+use crate::{AppState, error::HttpError, middleware::auth::AuthUser};
 use axum::{
+    Json, Router,
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post, put},
-    Json, Router,
 };
 use chrono::Utc;
 use infra::entities::{books, chapters};
 use sea_orm::{
-    entity::prelude::Decimal, ConnectionTrait, DatabaseBackend, EntityTrait, Statement,
-    TransactionTrait,
+    ConnectionTrait, DatabaseBackend, EntityTrait, Statement, TransactionTrait,
+    entity::prelude::Decimal,
 };
 use shared::{
     ActiveProgressDto, ApiResponse, AppError, ErrorPayload, GuestMergeRequest,

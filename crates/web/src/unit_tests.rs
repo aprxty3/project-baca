@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use crate::i18n::{entry_count, Lang};
+use crate::i18n::{Lang, entry_count};
 use crate::storage::OfflineChapterRecord;
 use shared::ApiResponse;
 
@@ -67,7 +67,7 @@ fn test_lang_toggle_and_browser_default() {
 /// stale or hand-edited store.
 #[test]
 fn test_reader_prefs_clamp() {
-    use crate::theme::{ReaderPrefs, ReadingTheme, FONT_SIZE_MAX, LINE_HEIGHT_MIN};
+    use crate::theme::{FONT_SIZE_MAX, LINE_HEIGHT_MIN, ReaderPrefs, ReadingTheme};
     let prefs = ReaderPrefs {
         theme: ReadingTheme::Sepia,
         font_size: 99,

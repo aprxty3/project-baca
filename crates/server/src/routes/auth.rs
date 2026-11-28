@@ -1,31 +1,30 @@
 //! Auth and user endpoints.
 
 use crate::{
-    audit,
+    AppState, audit,
     error::HttpError,
     middleware::{
         auth::AuthUser,
         rate_limit::{client_ip_from_headers, client_subject_from_headers, first_refusal},
     },
-    AppState,
 };
 use axum::{
+    Json, Router,
     extract::{Path, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post, put},
-    Json, Router,
 };
 use chrono::Utc;
 use infra::{
-    activate_registration, blacklist_access_token, claim_code_quota, delete_user_by_id,
-    ensure_guesses_left, entities::users, find_user_by_email, find_user_by_id,
-    generate_refresh_token, hit_window, is_session_revoked, issue_access_token, list_sessions,
-    release_code_quota, release_hits, revoke_all_user_sessions, revoke_family_on_reuse,
-    revoke_other_sessions_keeping, revoke_refresh_token, revoke_session, revoke_session_tokens,
-    send_account_exists_email, send_otp_email, start_registration, store_refresh_token,
-    touch_session, update_user_password, update_user_profile, validate_and_rotate_refresh_token,
-    verify_access_token, verify_registration, RefreshOutcome, SessionMeta, DUMMY_ARGON2_HASH,
+    DUMMY_ARGON2_HASH, RefreshOutcome, SessionMeta, activate_registration, blacklist_access_token,
+    claim_code_quota, delete_user_by_id, ensure_guesses_left, entities::users, find_user_by_email,
+    find_user_by_id, generate_refresh_token, hit_window, is_session_revoked, issue_access_token,
+    list_sessions, release_code_quota, release_hits, revoke_all_user_sessions,
+    revoke_family_on_reuse, revoke_other_sessions_keeping, revoke_refresh_token, revoke_session,
+    revoke_session_tokens, send_account_exists_email, send_otp_email, start_registration,
+    store_refresh_token, touch_session, update_user_password, update_user_profile,
+    validate_and_rotate_refresh_token, verify_access_token, verify_registration,
 };
 use redis::AsyncCommands;
 use serde::Deserialize;
@@ -155,10 +154,10 @@ async fn release_login_attempt(redis: &mut infra::RedisConn, email: &str, ip: &s
 /// Gives back the mail counted for this signup when none went out.
 async fn release_signup_mail(redis: &mut infra::RedisConn, email: &str, budget: u32) {
     release_code_quota(redis, email).await;
-    if budget > 0 {
-        if let Err(e) = release_hits(redis, &[MAIL_BUDGET_KEY.to_string()]).await {
-            tracing::warn!(target: "server::auth", error = %e, "Could not give back unsent signup mail");
-        }
+    if budget > 0
+        && let Err(e) = release_hits(redis, &[MAIL_BUDGET_KEY.to_string()]).await
+    {
+        tracing::warn!(target: "server::auth", error = %e, "Could not give back unsent signup mail");
     }
 }
 
@@ -610,21 +609,20 @@ pub async fn logout(
     // Blacklist the presented access token too, if any: it may be newer than
     // the one the session record names.
     let mut user_id = None;
-    if let Some(auth_val) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
-        if let Some(token) = auth_val.strip_prefix("Bearer ") {
-            if let Ok(claims) = verify_access_token(token, state.config.jwt_secret()) {
-                let now = Utc::now().timestamp() as usize;
-                let remaining = if claims.exp > now {
-                    (claims.exp - now) as u64
-                } else {
-                    0
-                };
-                let _ = blacklist_access_token(&mut redis_conn, claims.jti, remaining).await;
-                let lifetime = state.config.auth.refresh_expiry_days * 86400;
-                let _ = revoke_session_tokens(&mut redis_conn, claims.sid, lifetime).await;
-                user_id = Some(tracing::field::display(claims.sub));
-            }
-        }
+    if let Some(auth_val) = headers.get("authorization").and_then(|v| v.to_str().ok())
+        && let Some(token) = auth_val.strip_prefix("Bearer ")
+        && let Ok(claims) = verify_access_token(token, state.config.jwt_secret())
+    {
+        let now = Utc::now().timestamp() as usize;
+        let remaining = if claims.exp > now {
+            (claims.exp - now) as u64
+        } else {
+            0
+        };
+        let _ = blacklist_access_token(&mut redis_conn, claims.jti, remaining).await;
+        let lifetime = state.config.auth.refresh_expiry_days * 86400;
+        let _ = revoke_session_tokens(&mut redis_conn, claims.sid, lifetime).await;
+        user_id = Some(tracing::field::display(claims.sub));
     }
     tracing::info!(target: "server::auth", event = "auth.session.revoked", scope = "logout", user_id, "Signed out");
 

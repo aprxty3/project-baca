@@ -3,7 +3,7 @@
 use crate::common;
 
 use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+use axum::http::{Request, StatusCode, header};
 use common::TestHarness;
 
 #[tokio::test]
@@ -502,10 +502,12 @@ fn test_openapi_documents_errors_bounds_and_envelopes() {
     }
     let logout = &doc["paths"]["/api/v1/auth/logout"]["post"]["security"];
     assert_eq!(logout.as_array().map(Vec::len), Some(2), "{logout}");
-    assert!(!doc["paths"]["/api/v1/auth/logout"]["post"]["responses"]
-        .as_object()
-        .expect("responses")
-        .contains_key("401"));
+    assert!(
+        !doc["paths"]["/api/v1/auth/logout"]["post"]["responses"]
+            .as_object()
+            .expect("responses")
+            .contains_key("401")
+    );
 }
 
 /// A tester build of the app sends the Cloudflare Access service token on every

@@ -7,8 +7,8 @@ use crate::{api, storage};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use shared::{
-    GuestMergeRequest, GuestProgressRecord, LoginRequest, SaveQuoteRequest, SaveQuotesBatchRequest,
-    SignupRequest, VerifyOtpRequest, SAVE_QUOTES_BATCH_MAX,
+    GuestMergeRequest, GuestProgressRecord, LoginRequest, SAVE_QUOTES_BATCH_MAX, SaveQuoteRequest,
+    SaveQuotesBatchRequest, SignupRequest, VerifyOtpRequest,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -111,9 +111,11 @@ pub fn manage_sheet_focus(
                     let _ = initial_focus(&button).focus();
                 }
             });
-        } else if let Some(el) = opener.try_get_value().flatten() {
-            let _ = el.focus();
-            opener.set_value(None);
+        } else {
+            if let Some(el) = opener.try_get_value().flatten() {
+                let _ = el.focus();
+                opener.set_value(None);
+            }
         }
     });
     let keys = window_event_listener(leptos::ev::keydown, move |ev| {

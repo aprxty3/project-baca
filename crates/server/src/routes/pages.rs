@@ -5,16 +5,16 @@
 use std::sync::Arc;
 
 use axum::{
+    Router,
     extract::{Path, State},
-    http::{header, StatusCode},
+    http::{StatusCode, header},
     response::{Html, IntoResponse, Response},
     routing::get,
-    Router,
 };
 use shared::AppError;
 use uuid::Uuid;
 
-use crate::{error::HttpError, AppState};
+use crate::{AppState, error::HttpError};
 
 pub fn pages_routes() -> Router<Arc<AppState>> {
     Router::new().route("/book/{id}", get(book_page))

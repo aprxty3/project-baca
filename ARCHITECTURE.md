@@ -206,6 +206,8 @@ Memory, measured 2026-11-03 (release builds, dev data):
 | Ingestion worker | 35 MB RSS | 53 MB RSS, 19.5 MB Python heap, parsing a 300-chapter EPUB (6.3 MB of text) |
 | Web app | 1.3 MB JS heap, 1.3 MB WASM memory on the catalog | 2.8 MB JS heap in the reader; DOM nodes and listeners stay flat over 60 page turns, 45 sheet cycles, and 36 chapter jumps |
 
+The server runtime moved from Debian 12 (glibc 2.36) to Debian 13 (glibc 2.41) on 2026-11-29 with the same two malloc settings. The same code built on both bases, peak RSS of the server process, two runs each: 100 concurrent logins with 8 Argon2 slots peaked at 188 MB on both; 256 workers making 10 catalog, book, and chapter reads each peaked at 33 to 34 MB on both (a lighter mix than the 61 MB row above).
+
 Web first load, Lighthouse 12.6 mobile (simulated slow 4G, 4x CPU), release bundle behind Caddy with compression, dev data, median of 5 runs on the home page and 3 elsewhere, 2026-11-03:
 
 | Route | Before (on-the-fly gzip, no minify) | After (precompressed brotli 11, minified HTML, CSS, and glue) |

@@ -1,11 +1,11 @@
 //! HTTP Error mapping for Project Baca Axum REST API.
 
 use axum::{
+    Json,
     extract::Request,
-    http::{header, HeaderValue, StatusCode},
+    http::{HeaderValue, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
-    Json,
 };
 use shared::{ApiResponse, AppError};
 

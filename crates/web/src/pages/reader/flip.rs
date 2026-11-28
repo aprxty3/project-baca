@@ -527,10 +527,8 @@ impl Flipper {
             completed.then(|| (inner.on_settle.clone(), page))
         };
         if let Some((callback, page)) = on_settle {
-            if touch {
-                if let Some(window) = web_sys::window() {
-                    let _ = window.navigator().vibrate_with_duration(HAPTIC_MS as u32);
-                }
+            if touch && let Some(window) = web_sys::window() {
+                let _ = window.navigator().vibrate_with_duration(HAPTIC_MS as u32);
             }
             callback(page);
         }

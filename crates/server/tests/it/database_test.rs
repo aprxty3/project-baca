@@ -604,7 +604,11 @@ async fn test_db_tldr_cache_unique_per_chapter_and_type() {
             sea_orm::DatabaseBackend::Postgres,
             "INSERT INTO tldr_cache (book_id, chapter_id, recap_type, content_json, model_version) \
              VALUES ($1, $2, 'chapter_recap', $3::jsonb, 'probe')",
-            [book_id.into(), chapter_id.into(), content.to_string().into()],
+            [
+                book_id.into(),
+                chapter_id.into(),
+                content.to_string().into(),
+            ],
         )
     };
     db.execute_raw(insert(r#"{"summary":"first"}"#))

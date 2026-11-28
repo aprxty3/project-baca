@@ -2,8 +2,8 @@
 
 use crate::common;
 
-use axum::body::{to_bytes, Body};
-use axum::http::{header, Request, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
 use chrono::Utc;
 use common::{LogCapture, TestHarness};
 use infra::entities::{books, chapters, user_reading_progress, users};
@@ -387,10 +387,12 @@ async fn test_job_status_rejects_malformed_id() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     let body = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
     let json: Value = serde_json::from_slice(&body).unwrap();
-    assert!(!json["error"]["message"]
-        .as_str()
-        .unwrap_or("")
-        .contains("not-a-job-id"));
+    assert!(
+        !json["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("not-a-job-id")
+    );
     harness.cleanup().await;
 }
 
@@ -1182,11 +1184,13 @@ async fn test_dismissed_dead_letter_does_not_come_back() {
     let dismissed = assert_admin_event(&logs, "admin.dlq.dismissed", &ctx);
     assert_eq!(dismissed["fields"]["entry_id"], entry_id);
     let (_, after) = harness.send_json_request(page()).await;
-    assert!(after["data"]["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|e| e["id"] != entry_id));
+    assert!(
+        after["data"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["id"] != entry_id)
+    );
     let resp = harness.send_request(dismiss(&ctx.admin_token)).await;
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     let resp = harness

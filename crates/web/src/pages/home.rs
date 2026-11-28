@@ -266,16 +266,15 @@ pub fn HomePage() -> impl IntoView {
         if query_map
             .try_read_untracked()
             .is_some_and(|q| q.get("search").is_some())
+            && let Some(input) = search_ref.try_get_untracked().flatten()
         {
-            if let Some(input) = search_ref.try_get_untracked().flatten() {
-                reveal(&input);
-            }
+            reveal(&input);
         }
     };
 
     let load_page = move |reset: bool| {
-        let gen = generation.get_untracked() + 1;
-        set_generation.set(gen);
+        let r#gen = generation.get_untracked() + 1;
+        set_generation.set(r#gen);
         set_loading.set(true);
         if reset {
             set_cursor.set(None);
@@ -291,7 +290,7 @@ pub fn HomePage() -> impl IntoView {
                 ..Default::default()
             })
             .await;
-            if generation.try_get_untracked() != Some(gen) {
+            if generation.try_get_untracked() != Some(r#gen) {
                 return;
             }
             let page = match outcome {
@@ -324,8 +323,8 @@ pub fn HomePage() -> impl IntoView {
     };
 
     let run_search = move |value: String| {
-        let gen = generation.get_untracked() + 1;
-        set_generation.set(gen);
+        let r#gen = generation.get_untracked() + 1;
+        set_generation.set(r#gen);
         set_loading.set(true);
         spawn_local(async move {
             let outcome = api::search(&BookSearchQuery {
@@ -334,7 +333,7 @@ pub fn HomePage() -> impl IntoView {
                 ..Default::default()
             })
             .await;
-            if generation.try_get_untracked() != Some(gen) {
+            if generation.try_get_untracked() != Some(r#gen) {
                 return;
             }
             let results = match outcome {

@@ -5,9 +5,9 @@
 //! code (three misses lock it for five minutes) and per address over a day,
 //! and the codes mailed to one address are capped per hour and per day.
 
+use rand::RngExt;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
-use rand::RngExt;
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

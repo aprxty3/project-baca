@@ -1,9 +1,9 @@
 //! Catalog, search, chapter, and offline bundle endpoints.
 
 use axum::{
+    Json,
     extract::{Path, Query, State},
     response::{IntoResponse, Response},
-    Json,
 };
 use shared::{
     ApiResponse, BookCatalogQuery, BookDetailDto, BookSearchQuery, BookSearchResultDto,
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 use validator::Validate;
 
-use crate::{error::HttpError, AppState};
+use crate::{AppState, error::HttpError};
 
 /// Catalog listing with cursor pagination and filters.
 #[utoipa::path(

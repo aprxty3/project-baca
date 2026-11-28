@@ -2,10 +2,10 @@
 
 use aws_credential_types::Credentials;
 use aws_sdk_s3::{
-    config::{http::HttpResponse, timeout::TimeoutConfig, Region},
+    Client,
+    config::{Region, http::HttpResponse, timeout::TimeoutConfig},
     error::{DisplayErrorContext, SdkError},
     primitives::ByteStream,
-    Client,
 };
 use shared::AppError;
 use std::time::Duration;

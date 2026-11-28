@@ -11,18 +11,18 @@ use crate::api;
 use crate::components::anchor::prefers_reduced_motion;
 use crate::components::focus::close_after_event;
 use crate::components::icons;
-use crate::components::insights::{keep_quote, AtomicCards, CatchupRecap};
+use crate::components::insights::{AtomicCards, CatchupRecap, keep_quote};
 use crate::components::progress::ProgressBar;
 use crate::components::session::use_session;
-use crate::components::toast::{use_toasts, ToastStack};
+use crate::components::toast::{ToastStack, use_toasts};
 use crate::format::{reading_minutes, roman};
 use crate::i18n::use_lang;
 use crate::storage::{self, OfflineChapterRecord};
-use crate::theme::{ReaderPrefs, ReadingTheme, FONT_SIZE_MAX, FONT_SIZE_MIN, LEADING_PRESETS};
+use crate::theme::{FONT_SIZE_MAX, FONT_SIZE_MIN, LEADING_PRESETS, ReaderPrefs, ReadingTheme};
 use flip::{Dir, DragStart, Flipper, Geometry, Mode, TurnPlan};
 use layout::{
-    anchor_index, columns_for, paddings, page_of, page_of_spot, paragraphs, spot_on, watch_size,
-    window_width, Spot,
+    Spot, anchor_index, columns_for, paddings, page_of, page_of_spot, paragraphs, spot_on,
+    watch_size, window_width,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -32,7 +32,7 @@ use shared::{
     ReadingProgressUpdateDto,
 };
 use std::time::Duration;
-use tools::{clear_selection, selected_chapter_text, watch_selection, BookSearch, ChapterDrawer};
+use tools::{BookSearch, ChapterDrawer, clear_selection, selected_chapter_text, watch_selection};
 use wasm_bindgen::JsCast;
 
 const HEARTBEAT_INTERVAL_SECS: u64 = 60;
@@ -449,10 +449,11 @@ pub fn ReaderPage() -> impl IntoView {
                 {
                     set_page.set(p.min(total - 1));
                 }
-            } else if let Some(p) =
-                anchor_index(&cfi).and_then(|i| paragraphs(&el).into_iter().nth(i))
-            {
-                set_page.set(page_of(p.offset_left(), width).min(total - 1));
+            } else {
+                if let Some(p) = anchor_index(&cfi).and_then(|i| paragraphs(&el).into_iter().nth(i))
+                {
+                    set_page.set(page_of(p.offset_left(), width).min(total - 1));
+                }
             }
             set_pending_anchor.set(None);
         }
@@ -591,18 +592,18 @@ pub fn ReaderPage() -> impl IntoView {
     // Paper turn when motion is welcome and the page can be rebuilt; a plain
     // page change with a short crossfade otherwise.
     let turn_page = move |dir: Dir, from: usize, to: usize| {
-        if !prefers_reduced_motion() {
-            if let Some(geo) = geometry() {
-                let plan = TurnPlan {
-                    dir,
-                    from_page: from,
-                    to_page: Some(to),
-                };
-                let started =
-                    flipper.with_value(|f| f.as_ref().is_some_and(|f| f.begin(plan, &geo, None)));
-                if started {
-                    return;
-                }
+        if !prefers_reduced_motion()
+            && let Some(geo) = geometry()
+        {
+            let plan = TurnPlan {
+                dir,
+                from_page: from,
+                to_page: Some(to),
+            };
+            let started =
+                flipper.with_value(|f| f.as_ref().is_some_and(|f| f.begin(plan, &geo, None)));
+            if started {
+                return;
             }
         }
         set_page.set(to);
@@ -815,10 +816,8 @@ pub fn ReaderPage() -> impl IntoView {
         };
         g.dragging = true;
         gesture.set_value(Some(g));
-        if started {
-            if let Some(stage) = stage_ref.get_untracked() {
-                let _ = stage.set_pointer_capture(ev.pointer_id());
-            }
+        if started && let Some(stage) = stage_ref.get_untracked() {
+            let _ = stage.set_pointer_capture(ev.pointer_id());
         }
     };
 
@@ -1072,11 +1071,11 @@ pub fn ReaderPage() -> impl IntoView {
                         seconds_spent: elapsed.clamp(1, 3600),
                         utc_offset_minutes: Some(crate::format::utc_offset_minutes()),
                     };
-                    if let Ok(resp) = api::heartbeat(&request).await {
-                        if resp.streak_incremented {
-                            set_streak.set(Some(resp.current_streak_days));
-                            set_timeout(move || set_streak.set(None), Duration::from_millis(4000));
-                        }
+                    if let Ok(resp) = api::heartbeat(&request).await
+                        && resp.streak_incremented
+                    {
+                        set_streak.set(Some(resp.current_streak_days));
+                        set_timeout(move || set_streak.set(None), Duration::from_millis(4000));
                     }
                 });
             },
@@ -1124,10 +1123,8 @@ pub fn ReaderPage() -> impl IntoView {
             let lost = document()
                 .active_element()
                 .is_none_or(|el| el.tag_name().eq_ignore_ascii_case("body"));
-            if lost {
-                if let Some(button) = type_button.get_untracked() {
-                    let _ = button.focus();
-                }
+            if lost && let Some(button) = type_button.get_untracked() {
+                let _ = button.focus();
             }
         }
         open

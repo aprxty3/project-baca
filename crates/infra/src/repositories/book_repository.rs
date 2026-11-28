@@ -744,7 +744,7 @@ pub async fn get_book_status(db: &DatabaseConnection, book_id: Uuid) -> Result<S
 /// True for Postgres `lock_not_available`, raised when `lock_timeout` ends a
 /// wait for a row another transaction holds.
 fn is_lock_timeout(error: &sea_orm::DbErr) -> bool {
-    use sea_orm::{sqlx, DbErr, RuntimeErr};
+    use sea_orm::{DbErr, RuntimeErr, sqlx};
     match error {
         DbErr::Exec(RuntimeErr::SqlxError(e)) | DbErr::Query(RuntimeErr::SqlxError(e)) => {
             matches!(e.as_ref(), sqlx::Error::Database(db) if db.code().as_deref() == Some("55P03"))

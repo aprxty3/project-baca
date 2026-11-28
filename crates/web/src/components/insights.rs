@@ -5,7 +5,7 @@ use crate::components::auth::friendly_error;
 use crate::components::focus::{close_after_event, manage_sheet_focus};
 use crate::components::icons;
 use crate::components::toast::use_toasts;
-use crate::i18n::{use_lang, Lang};
+use crate::i18n::{Lang, use_lang};
 use crate::{api, storage};
 use leptos::prelude::*;
 use leptos::task::spawn_local;

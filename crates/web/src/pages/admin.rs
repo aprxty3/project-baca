@@ -142,10 +142,10 @@ fn UploadCard(job: RwSignal<Option<JobStatusDto>>, on_queued: Callback<()>) -> i
         if let Ok(handle) = handle {
             poll_handle.set_value(Some(handle));
             Effect::new(move || {
-                if let Some(j) = job.get() {
-                    if j.status == "published" || j.status == "failed" {
-                        handle.clear();
-                    }
+                if let Some(j) = job.get()
+                    && (j.status == "published" || j.status == "failed")
+                {
+                    handle.clear();
                 }
             });
         }

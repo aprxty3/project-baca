@@ -4,7 +4,7 @@
 //! Job hashes expire after 7 days.
 
 use crate::RedisConn;
-use redis::{streams::StreamMaxlen, AsyncCommands};
+use redis::{AsyncCommands, streams::StreamMaxlen};
 use shared::{AppError, DlqEntryDto, JobStatusDto};
 use std::collections::HashMap;
 use uuid::Uuid;

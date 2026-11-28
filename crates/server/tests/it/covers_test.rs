@@ -2,8 +2,8 @@
 
 use crate::common;
 
-use axum::body::{to_bytes, Body};
-use axum::http::{header, Request, StatusCode};
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
 use common::TestHarness;
 use uuid::Uuid;
 

@@ -214,8 +214,8 @@ pub fn build_embedding_provider(config: &AiConfig) -> Result<Arc<dyn EmbeddingPr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
@@ -325,9 +325,11 @@ mod tests {
         assert_eq!(vectors.len(), 5);
         assert_eq!(fake.calls.load(Ordering::SeqCst), 5);
         let bodies = fake.bodies.lock().expect("lock");
-        assert!(bodies
-            .iter()
-            .all(|b| b["inputs"].as_array().map(Vec::len) == Some(1)));
+        assert!(
+            bodies
+                .iter()
+                .all(|b| b["inputs"].as_array().map(Vec::len) == Some(1))
+        );
     }
 
     #[tokio::test]
