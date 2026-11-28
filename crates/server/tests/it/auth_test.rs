@@ -2565,7 +2565,8 @@ async fn test_access_token_for_another_audience_gets_a_generic_401() {
             ..jsonwebtoken::Header::default()
         },
         &claims,
-        &jsonwebtoken::EncodingKey::from_secret(harness.state.config.jwt_secret().as_bytes()),
+        &jsonwebtoken::EncodingKey::from_secret(harness.state.config.jwt_secret().as_bytes())
+            .unwrap(),
     )
     .unwrap();
     let (resp, body) = harness.send_json_request(me_req(&token)).await;
@@ -2605,7 +2606,8 @@ async fn test_access_token_without_type_audience_or_session_is_refused() {
                 ..jsonwebtoken::Header::default()
             },
             claims,
-            &jsonwebtoken::EncodingKey::from_secret(harness.state.config.jwt_secret().as_bytes()),
+            &jsonwebtoken::EncodingKey::from_secret(harness.state.config.jwt_secret().as_bytes())
+                .unwrap(),
         )
         .unwrap()
     };
