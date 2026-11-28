@@ -73,7 +73,7 @@ impl Default for ServerConfig {
     }
 }
 
-/// PostgreSQL 17 + pgvector connection configuration
+/// PostgreSQL + pgvector connection configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatabaseConfig {
     pub url: String,
@@ -101,7 +101,7 @@ impl Default for DatabaseConfig {
     }
 }
 
-/// Redis 7 connection configuration
+/// Valkey (Redis protocol) connection configuration
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RedisConfig {
     pub url: String,

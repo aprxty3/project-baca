@@ -2,7 +2,7 @@
 # are public defaults, so nothing here may be reachable from the LAN.
 services:
   postgres:
-    image: pgvector/pgvector:pg17
+    image: pgvector/pgvector:pg18-trixie
     container_name: project_baca_db
     restart: "no"
     environment:
@@ -11,24 +11,28 @@ services:
       POSTGRES_DB: project_baca_db
     ports:
       - "127.0.0.1:5433:5432" # Host port 5433 avoids collisions with default Postgres
+    # Postgres 18 keeps its cluster under /var/lib/postgresql/18/docker; a
+    # volume from 17 is not readable, so the volume name changed with it.
     volumes:
-      - pgdata_baca:/var/lib/postgresql/data
+      - pgdata18_baca:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U baca_user -d project_baca_db"]
       interval: 5s
       timeout: 5s
       retries: 5
 
+  # Valkey speaks the Redis protocol, so the service keeps the name `redis`.
+  # It cannot load Redis 7.4 data, hence a new volume.
   redis:
-    image: redis:7-alpine
+    image: valkey/valkey:9.1-alpine
     container_name: project_baca_redis
     restart: "no"
     ports:
-      - "127.0.0.1:6380:6379" # Host port 6380 avoids collisions with default Redis
+      - "127.0.0.1:6380:6379" # Host port 6380 avoids collisions with a default Redis or Valkey
     volumes:
-      - redisdata_baca:/data
+      - valkeydata_baca:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -91,7 +95,7 @@ services:
       - "127.0.0.1:8025:8025" # Web UI for transactional emails
 
 volumes:
-  pgdata_baca:
-  redisdata_baca:
+  pgdata18_baca:
+  valkeydata_baca:
   miniodata_baca:
   embedder_models:

@@ -1573,7 +1573,7 @@ def reclaim_idle(
 
     One entry at a time on purpose: a batch would leave the rest idle behind
     the first job, and another replica would take and ingest them twice.
-    Redis 7 answers with three values (cursor, entries, deleted ids)."""
+    Redis 7+ and Valkey answer with three values (cursor, entries, deleted ids)."""
     try:
         reply = redis_client.xautoclaim(
             settings.stream,
