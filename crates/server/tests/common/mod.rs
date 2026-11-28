@@ -6,7 +6,7 @@ use axum::Router;
 use infra::entities::{books, tags, users};
 use infra::{build_embedding_provider, init_db_pool, init_redis_client, AiConfig, AppConfig};
 use redis::AsyncCommands;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use server::{create_app, AppState};
 use shared::{SignupRequest, VerifyOtpRequest};
 use std::sync::{Arc, Mutex};
@@ -66,10 +66,8 @@ impl TestHarness {
         adjust(&mut app_config);
         let config = Arc::new(app_config);
 
-        let db = match init_db_pool(&config).await {
-            Ok(pool) => pool,
-            Err(_) => DatabaseConnection::Disconnected,
-        };
+        // A failed connection leaves the default, a disconnected handle.
+        let db = init_db_pool(&config).await.unwrap_or_default();
 
         let redis = match init_redis_client(&config) {
             Ok(client) => client,
@@ -144,7 +142,10 @@ impl TestHarness {
     #[allow(dead_code)]
     pub async fn cleanup(&self) {
         let seeded = std::mem::take(&mut *self.seeded.lock().unwrap());
-        if matches!(self.state.db, DatabaseConnection::Disconnected) {
+        if matches!(
+            self.state.db.inner,
+            sea_orm::DatabaseConnectionType::Disconnected
+        ) {
             return;
         }
         let db = &self.state.db;
@@ -223,7 +224,10 @@ impl TestHarness {
     /// (Built per test-binary; allow dead code for binaries not using it.)
     #[allow(dead_code)]
     pub async fn live_only(&self) -> Option<infra::RedisConn> {
-        if matches!(self.state.db, DatabaseConnection::Disconnected) {
+        if matches!(
+            self.state.db.inner,
+            sea_orm::DatabaseConnectionType::Disconnected
+        ) {
             return None;
         }
         self.state.get_redis_conn().await.ok()

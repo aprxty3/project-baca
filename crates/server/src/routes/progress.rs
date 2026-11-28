@@ -190,7 +190,7 @@ pub async fn merge_guest_progress(
                     last_read_at.into(),
                 ],
             );
-            txn.execute(stmt).await.map_err(HttpError::from)?;
+            txn.execute_raw(stmt).await.map_err(HttpError::from)?;
         }
         txn.commit().await.map_err(HttpError::from)?;
     }

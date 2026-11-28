@@ -203,7 +203,7 @@ async fn lock_user_quotes(
         "SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE",
         [sea_orm::Value::from(user_id)],
     );
-    txn.execute(lock)
+    txn.execute_raw(lock)
         .await
         .map_err(|e| AppError::Internal(format!("Failed to lock user for quotes: {e}")))?;
     let count = Statement::from_sql_and_values(
@@ -286,7 +286,7 @@ async fn insert_quote<C: ConnectionTrait>(
         ],
     );
 
-    conn.execute(stmt)
+    conn.execute_raw(stmt)
         .await
         .map_err(|e| AppError::Internal(format!("Failed to save quote: {e}")))?;
 

@@ -47,7 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(e) => {
             tracing::warn!("Postgres connection failed ({e}). Running in standalone mode.");
-            DatabaseConnection::Disconnected
+            DatabaseConnection::default()
         }
     };
 
