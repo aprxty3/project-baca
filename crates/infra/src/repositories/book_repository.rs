@@ -222,7 +222,7 @@ struct TextHitRow {
     text: String,
 }
 
-/// Typo-tolerant lexical search via PostgreSQL 17 GIN Trigram and FTS indexes.
+/// Typo-tolerant lexical search via PostgreSQL GIN Trigram and FTS indexes.
 pub async fn search_books(
     db: &DatabaseConnection,
     search: &BookSearchQuery,

@@ -76,9 +76,9 @@ db-logs:
 db-shell:
 	@docker compose exec postgres psql -U $(DB_USER) -d $(DB_NAME)
 
-# Connect to the redis-cli shell inside the 'redis' container
+# Connect to valkey-cli inside the redis service (Valkey)
 redis-shell:
-	@docker compose exec redis redis-cli
+	@docker compose exec redis valkey-cli
 
 # Database migrations
 migrate-up: 

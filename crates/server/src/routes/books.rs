@@ -36,7 +36,7 @@ pub async fn list_books(
     Ok(Json(ApiResponse::success(books)).into_response())
 }
 
-/// Typo-tolerant lexical search via PostgreSQL 17 GIN Trigram and FTS indexes
+/// Typo-tolerant lexical search via PostgreSQL GIN Trigram and FTS indexes
 #[utoipa::path(
     get,
     path = "/api/v1/books/search",
