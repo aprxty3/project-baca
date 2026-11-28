@@ -1,40 +1,72 @@
 ---
 name: Tiket kerja
-about: Satu tema pekerjaan dengan acceptance criteria yang bisa diuji
+about: Satu tema pekerjaan dengan langkah berurutan dan acceptance criteria yang bisa diuji
 title: ""
 labels: []
 ---
 
-- **Komponen:** berkas atau modul yang disentuh
+- **Induk:** #N (Kelompok M<N>: ...)
+- **Urutan:** M<N> langkah n dari m (lihat issue gerbang berlabel `stage-gate`)
+- **Prioritas / Ukuran:** P1 / M
+- **Tergantung:** #N, atau "tidak ada"
+- **Terkait:** #N
 - **Asal:** audit, permintaan pemilik, atau temuan
-- **Prinsip:** prinsip utama dan alasannya
+- **Komponen target:** `path:line`
+- **Pola acuan:** kode atau issue yang ditiru
 
-## Tujuan
+## Kegunaan
 
-Satu atau dua kalimat hasil akhir yang dirasakan pengguna atau operator.
+Dua sampai empat kalimat bahasa awam: masalahnya apa, dan apa yang berubah bagi pengguna atau operator.
 
-## Konteks
+## 1. Konteks
 
-| # | Masalah | Akibat | Lokasi |
-|---|---|---|---|
-| 1 | | | |
+**Terbukti** (dicek YYYY-MM-DD di `develop` <sha>):
 
-## Cakupan
+| # | Fakta | Lokasi |
+|---|---|---|
+| 1 | | `path:line` |
 
-**Termasuk:**
+**Belum diverifikasi:** yang belum dicek; jadikan langkah di bagian 2.
 
-**Tidak termasuk:**
+**Istilah:**
 
-## Rincian pekerjaan
+- *Istilah*: arti singkat.
 
-1.
+## 2. Rincian pekerjaan
 
-## Acceptance criteria
+Kerjakan berurutan dari atas. Satu langkah = satu commit, kecuali disebut lain. Branch: `m<N>/<slug>` dari `develop` terbaru.
+
+Progres:
+
+- [ ] 2.1 Judul langkah
+
+### 2.1 Judul langkah
+
+- **Siapa:** programmer atau owner
+- **Kenapa:** satu kalimat
+- **Berkas:** `path:line`
+- **Lakukan:**
+  1. Perintah atau perubahan persis.
+- **Cek:** perintah dan hasil yang diharapkan
+- **Bila gagal:** apa yang dicek
+- **Commit:** `type(scope): description`
+
+## 3. Acceptance criteria
 
 - [ ] Kriteria yang bisa diuji.
 
-## Verifikasi
+## 4. Catatan
+
+**Cara menguji:**
 
 ```bash
 make check
 ```
+
+**Batasan dan risiko:**
+
+**Aturan kode:** satu commit per langkah, Conventional Commits, tanpa nomor tiket di komentar kode.
+
+## 5. Keputusan terbuka
+
+Hapus bagian ini bila tidak ada keputusan. **K1. Pertanyaan.** (a) ... (b) ... Rekomendasi: ... Beri label `needs-decision`.
