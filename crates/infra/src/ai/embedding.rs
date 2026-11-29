@@ -225,6 +225,7 @@ mod tests {
             url,
             dimension: 4,
             daily_budget: 0,
+            runner_token_sha256: None,
         }
     }
 

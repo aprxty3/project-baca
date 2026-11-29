@@ -1727,7 +1727,7 @@ fn app_embedding_via(harness: &TestHarness, url: String) -> axum::Router {
         provider: "tei".to_string(),
         url,
         dimension: 768,
-        daily_budget: 0,
+        ..infra::AiConfig::default()
     })
     .expect("tei provider builds");
     server::create_app(std::sync::Arc::new(state))
