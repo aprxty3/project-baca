@@ -1,11 +1,12 @@
 //! The queue of books whose passage vectors come from the external runner
 //! (ADR-52): a cheap summary for its watcher, one lease per book so two
-//! runners never work on the same book, idempotent imports, and the release
-//! that marks a book done exactly once.
+//! runners never work on the same book, idempotent imports, and the one
+//! path that marks a book done (see [`complete_drained`]).
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    DatabaseBackend, DatabaseConnection, DbErr, FromQueryResult, Statement, TransactionTrait, Value,
+    ConnectionTrait, DatabaseBackend, DatabaseConnection, DbErr, FromQueryResult, Statement,
+    TransactionTrait, Value,
 };
 use shared::AppError;
 use uuid::Uuid;
@@ -46,8 +47,8 @@ pub struct Lease {
     pub chunks: Vec<(String, String)>,
 }
 
-/// Counts the same books [`lease_next`] would hand out, so a watcher starts
-/// a paid session only when there is work it can take.
+/// Counts the books [`lease_next`] would hand out or complete, so a watcher
+/// starts a paid session only when there is work it can take.
 pub async fn pending_summary(db: &DatabaseConnection) -> Result<PendingSummary, AppError> {
     let sql = r#"
         SELECT count(*) AS pending_books,
@@ -67,11 +68,14 @@ pub async fn pending_summary(db: &DatabaseConnection) -> Result<PendingSummary, 
 /// distinct passages (at most [`MAX_SLICE`]). `SKIP LOCKED` hands two runners
 /// asking at once two different books. A lease left to expire without a
 /// release (the runner died) counts as an attempt when the book is taken
-/// again; a released one does not.
-pub async fn lease_next(
+/// again; a released one does not. A book with no passage left is never
+/// leased: it is completed first (see [`complete_drained`]), without an
+/// attempt, and the lease goes to the next book.
+pub async fn lease_next<F: Future<Output = Result<String, AppError>>>(
     db: &DatabaseConnection,
     runner: &str,
     max_chunks: u64,
+    queue_finishing_job: impl Fn(Uuid, String) -> F,
 ) -> Result<Option<Lease>, AppError> {
     #[derive(FromQueryResult)]
     struct Leased {
@@ -91,6 +95,7 @@ pub async fn lease_next(
             SELECT j.book_id FROM embedding_jobs j JOIN books b ON b.id = j.book_id
             WHERE j.state = 'pending' AND b.status = 'processing' AND j.attempts < $3
               AND (j.leased_until IS NULL OR j.leased_until < NOW())
+              AND EXISTS (SELECT 1 FROM book_chunks c WHERE c.book_id = j.book_id AND c.embedding IS NULL)
             ORDER BY j.created_at
             FOR UPDATE OF j SKIP LOCKED
             LIMIT 1)
@@ -109,6 +114,7 @@ pub async fn lease_next(
         LIMIT $2
     "#;
     let txn = db.begin().await.map_err(failed("Failed to open a lease"))?;
+    complete_drained(&txn, None, &queue_finishing_job).await?;
     let leased = Leased::find_by_statement(statement(
         lease,
         [runner.into(), LEASE_TTL_MINUTES.into(), MAX_ATTEMPTS.into()],
@@ -163,15 +169,17 @@ fn vector_literal(vector: &[f32]) -> String {
 /// the same digest, and never over a vector already stored, so a repeated
 /// import changes nothing. Only digests of `book_id` are written, and only
 /// when `model` is the one the book waits for. The vectors themselves are
-/// checked by the caller.
-pub async fn store_vectors(
+/// checked by the caller. A book this import leaves with no passage and no
+/// live lease, another edition sharing the digests or this book after its
+/// lease ran out, is completed here (see [`complete_drained`]): no release
+/// would come for it.
+pub async fn store_vectors<F: Future<Output = Result<String, AppError>>>(
     db: &DatabaseConnection,
     book_id: Uuid,
     model: &str,
     items: &[(String, Vec<f32>)],
+    queue_finishing_job: impl Fn(Uuid, String) -> F,
 ) -> Result<StoreOutcome, AppError> {
-    use sea_orm::ConnectionTrait;
-
     #[derive(FromQueryResult)]
     struct Waiting {
         model: String,
@@ -180,11 +188,16 @@ pub async fn store_vectors(
     struct Found {
         found: bool,
     }
+    #[derive(FromQueryResult)]
+    struct Filled {
+        book_id: Uuid,
+    }
 
     let fill = r#"
         UPDATE book_chunks SET embedding = $1::vector
         WHERE text_digest = $2 AND embedding IS NULL
           AND EXISTS (SELECT 1 FROM book_chunks WHERE book_id = $3 AND text_digest = $2)
+        RETURNING book_id
     "#;
     let in_book = "SELECT EXISTS (SELECT 1 FROM book_chunks WHERE book_id = $1 AND text_digest = $2) AS found";
     let progress = r#"
@@ -214,21 +227,22 @@ pub async fn store_vectors(
     }
 
     let mut outcome = StoreOutcome::default();
+    let mut filled_books: Vec<Uuid> = Vec::new();
     for (digest, vector) in items {
-        let written = txn
-            .execute_raw(statement(
-                fill,
-                [
-                    vector_literal(vector).into(),
-                    digest.as_str().into(),
-                    book_id.into(),
-                ],
-            ))
-            .await
-            .map_err(failed("Failed to store a passage vector"))?
-            .rows_affected();
-        if written > 0 {
+        let filled = Filled::find_by_statement(statement(
+            fill,
+            [
+                vector_literal(vector).into(),
+                digest.as_str().into(),
+                book_id.into(),
+            ],
+        ))
+        .all(&txn)
+        .await
+        .map_err(failed("Failed to store a passage vector"))?;
+        if !filled.is_empty() {
             outcome.updated += 1;
+            filled_books.extend(filled.into_iter().map(|row| row.book_id));
             continue;
         }
         let known =
@@ -246,10 +260,59 @@ pub async fn store_vectors(
     txn.execute_raw(statement(progress, [book_id.into()]))
         .await
         .map_err(failed("Failed to count the stored vectors"))?;
+    filled_books.sort_unstable();
+    filled_books.dedup();
+    for filled in filled_books {
+        complete_drained(&txn, Some(filled), &queue_finishing_job).await?;
+    }
     txn.commit()
         .await
         .map_err(failed("Failed to commit an import"))?;
     Ok(outcome)
+}
+
+/// Marks done each waiting book (only `book` when given) that has no
+/// passage left and no live lease, and queues its finishing job before the
+/// caller commits. Release completes a book this way, and so do an import
+/// and a lease for a book no release will come for: one whose last passages
+/// another book's import filled, or whose completing release failed until
+/// its lease ran out. No attempt is counted. If queueing fails the error
+/// rolls the caller's transaction back (503 at the route) and the book
+/// stays waiting. A row another transaction holds is skipped, so this never
+/// waits on a lease or an import; the next lease completes what it skipped.
+async fn complete_drained<F: Future<Output = Result<String, AppError>>>(
+    txn: &impl ConnectionTrait,
+    book: Option<Uuid>,
+    queue_finishing_job: &impl Fn(Uuid, String) -> F,
+) -> Result<Vec<(Uuid, String)>, AppError> {
+    #[derive(FromQueryResult)]
+    struct Drained {
+        book_id: Uuid,
+        storage_path: String,
+    }
+    let sql = r#"
+        WITH drained AS (
+            SELECT j.book_id FROM embedding_jobs j JOIN books b ON b.id = j.book_id
+            WHERE j.state = 'pending' AND b.status = 'processing'
+              AND ($1::uuid IS NULL OR j.book_id = $1)
+              AND (j.leased_until IS NULL OR j.leased_until < NOW())
+              AND NOT EXISTS (SELECT 1 FROM book_chunks c WHERE c.book_id = j.book_id AND c.embedding IS NULL)
+            FOR UPDATE OF j SKIP LOCKED)
+        UPDATE embedding_jobs j SET state = 'done', updated_at = NOW()
+          FROM drained WHERE j.book_id = drained.book_id
+        RETURNING j.book_id, j.storage_path
+    "#;
+    let drained = Drained::find_by_statement(statement(sql, [book.into()]))
+        .all(txn)
+        .await
+        .map_err(failed("Failed to complete the embedded books"))?;
+    let mut completed = Vec::with_capacity(drained.len());
+    for row in drained {
+        let job_id = queue_finishing_job(row.book_id, row.storage_path).await?;
+        tracing::info!(target: "infra::embedding", event = "embedding.book.completed", book_id = %row.book_id, %job_id, "Every passage vector in; finishing job queued");
+        completed.push((row.book_id, job_id));
+    }
+    Ok(completed)
 }
 
 /// Keeps a live lease for another [`LEASE_TTL_MINUTES`]. A lease that has
@@ -296,24 +359,21 @@ pub enum ReleaseOutcome {
 }
 
 /// Gives a lease back, with the runner's error if its slice failed (an
-/// attempt). The release that finds no passage left marks the book done and
-/// calls `queue_finishing_job(book_id, storage_path)` before it commits: if
-/// that fails, nothing changes and the lease stays for the runner's retry.
-/// The row lock the release takes makes a second release of the same lease
-/// wait and then find nothing, so only one ever sees `Complete`.
-pub async fn release_lease(
+/// attempt). The release that finds no passage left completes the book
+/// through [`complete_drained`], which calls
+/// `queue_finishing_job(book_id, storage_path)` before it commits: if that
+/// fails, nothing changes and the lease stays for the runner's retry. The
+/// row lock the release takes makes a second release of the same lease wait
+/// and then find nothing, so only one ever sees `Complete`.
+pub async fn release_lease<F: Future<Output = Result<String, AppError>>>(
     db: &DatabaseConnection,
     lease_id: Uuid,
     error: Option<&str>,
-    queue_finishing_job: impl AsyncFnOnce(Uuid, String) -> Result<String, AppError>,
+    queue_finishing_job: impl Fn(Uuid, String) -> F,
 ) -> Result<ReleaseOutcome, AppError> {
-    use sea_orm::ConnectionTrait;
-
     #[derive(FromQueryResult)]
     struct Released {
         book_id: Uuid,
-        state: String,
-        storage_path: String,
         attempts: i32,
     }
     #[derive(FromQueryResult)]
@@ -326,7 +386,7 @@ pub async fn release_lease(
                attempts = attempts + CASE WHEN $2::text IS NULL THEN 0 ELSE 1 END,
                last_error = COALESCE(left($2::text, 500), last_error), updated_at = NOW()
          WHERE lease_id = $1
-        RETURNING book_id, state, storage_path, attempts
+        RETURNING book_id, attempts
     "#;
     let waiting =
         "SELECT count(*) AS remaining FROM book_chunks WHERE book_id = $1 AND embedding IS NULL";
@@ -343,28 +403,21 @@ pub async fn release_lease(
     .await
     .map_err(failed("Failed to release a lease"))?
     .ok_or_else(|| AppError::NotFound("Lease not found".to_string()))?;
-    let remaining = Remaining::find_by_statement(statement(waiting, [released.book_id.into()]))
-        .one(&txn)
-        .await
-        .map_err(failed("Failed to count the waiting passages"))?
-        .map_or(0, |row| row.remaining);
-    let outcome = if remaining == 0 && released.state == "pending" {
-        txn.execute_raw(statement(
-            "UPDATE embedding_jobs SET state = 'done', updated_at = NOW() WHERE book_id = $1",
-            [released.book_id.into()],
-        ))
-        .await
-        .map_err(failed("Failed to mark the book embedded"))?;
-        ReleaseOutcome::Complete {
-            book_id: released.book_id,
-            job_id: queue_finishing_job(released.book_id, released.storage_path).await?,
+    let completed = complete_drained(&txn, Some(released.book_id), &queue_finishing_job).await?;
+    let outcome = match completed.into_iter().next() {
+        Some((book_id, job_id)) => ReleaseOutcome::Complete {
+            book_id,
+            job_id,
             attempts: released.attempts,
-        }
-    } else {
-        ReleaseOutcome::Open {
-            remaining,
+        },
+        None => ReleaseOutcome::Open {
+            remaining: Remaining::find_by_statement(statement(waiting, [released.book_id.into()]))
+                .one(&txn)
+                .await
+                .map_err(failed("Failed to count the waiting passages"))?
+                .map_or(0, |row| row.remaining),
             attempts: released.attempts,
-        }
+        },
     };
     txn.commit()
         .await

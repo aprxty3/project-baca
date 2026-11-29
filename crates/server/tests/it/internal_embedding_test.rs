@@ -442,6 +442,52 @@ async fn a_release_without_redis_keeps_the_lease_for_the_retry() {
     harness.cleanup().await;
 }
 
+/// A book whose last passages another book's import fills never sees its
+/// own release complete it; that import queues its finishing job.
+#[tokio::test]
+async fn a_book_filled_by_another_books_import_is_finished_by_it() {
+    let harness = runner_harness().await;
+    harness
+        .live_only()
+        .await
+        .expect("live Postgres + Redis required (db-up)");
+    let shared = texts(1);
+    let (leased, lease) = leased_book(&harness, &shared, 30, 0).await;
+    // Past its attempts as well: no lease would ever take it again.
+    let other = waiting_book(&harness, "processing", &shared, MAX_ATTEMPTS, None).await;
+
+    let (resp, imported) = harness
+        .send_json_request(runner_call(
+            "POST",
+            &format!("/books/{leased}/vectors"),
+            Some(&bearer()),
+            import_body(&shared),
+        ))
+        .await;
+
+    assert_eq!(resp.status(), StatusCode::OK, "{imported}");
+    assert_eq!(job_state(&harness, other).await.0, "done");
+    assert_eq!(queued_jobs(&harness, other).await, 1);
+    assert_eq!(
+        job_state(&harness, leased).await,
+        ("pending".to_string(), Some(lease)),
+        "its runner's release completes the leased book"
+    );
+    assert_eq!(queued_jobs(&harness, leased).await, 0);
+    let (resp, released) = harness
+        .send_json_request(runner_call(
+            "POST",
+            &format!("/leases/{lease}/release"),
+            Some(&bearer()),
+            json!({}),
+        ))
+        .await;
+    assert_eq!(resp.status(), StatusCode::OK, "{released}");
+    assert_eq!(released["data"]["complete"], true);
+    assert_eq!(queued_jobs(&harness, leased).await, 1);
+    harness.cleanup().await;
+}
+
 /// JSON as Python's `json.dumps` writes it (`", "` and `": "`), every value
 /// with 17 significant digits: the longest a float repr gets.
 fn python_json(digests: &[String], vectors: &[Vec<f32>], canaries: &[Vec<f32>]) -> String {

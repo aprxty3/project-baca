@@ -127,6 +127,20 @@ pub(crate) async fn waiting_chunks(db: &DatabaseConnection, book_id: Uuid) -> i6
     .await
 }
 
+/// `embedding_jobs.state` of a queued book.
+pub(crate) async fn state_of(db: &DatabaseConnection, book_id: Uuid) -> String {
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "SELECT state FROM embedding_jobs WHERE book_id = $1",
+            [book_id.into()],
+        ))
+        .await
+        .expect("query")
+        .expect("one row");
+    row.try_get_by_index::<String>(0).expect("state")
+}
+
 #[tokio::test]
 async fn embedding_leases_end_to_end() {
     let harness = runner_harness().await;
@@ -135,11 +149,40 @@ async fn embedding_leases_end_to_end() {
     let b = waiting_book(&harness, "processing", &texts(2), 0, None).await;
     let archived = waiting_book(&harness, "archived", &texts(1), 0, None).await;
     let spent = waiting_book(&harness, "processing", &texts(1), MAX_ATTEMPTS, None).await;
-    assert_eq!(pending_summary(db).await.unwrap().pending_books, 2);
+    // Every vector arrived while its lease held, but the release that would
+    // have completed it failed (Redis down) until the lease ran out.
+    let drained_texts = texts(1);
+    let drained_lease = Uuid::new_v4();
+    let until = chrono::Utc::now() + chrono::Duration::minutes(30);
+    let drained = waiting_book(
+        &harness,
+        "processing",
+        &drained_texts,
+        0,
+        Some((drained_lease, until)),
+    )
+    .await;
+    let drained_items = vec![(common::text_digest(&drained_texts[0]), unit(0))];
+    store_vectors(db, drained, MODEL, &drained_items, queued)
+        .await
+        .unwrap();
+    assert_eq!(state_of(db, drained).await, "pending", "its lease holds");
+    db.execute_raw(Statement::from_sql_and_values(
+        db.get_database_backend(),
+        "UPDATE embedding_jobs SET leased_until = NOW() - interval '1 minute' WHERE book_id = $1",
+        [drained.into()],
+    ))
+    .await
+    .expect("expire lease");
+    assert_eq!(
+        pending_summary(db).await.unwrap().pending_books,
+        3,
+        "two to lease, one to complete"
+    );
 
     let (first, second) = tokio::join!(
-        lease_next(db, "runner-a", 256),
-        lease_next(db, "runner-b", 256)
+        lease_next(db, "runner-a", 200, queued),
+        lease_next(db, "runner-b", 200, queued)
     );
     let first = first.unwrap().expect("runner a gets a book");
     let second = second.unwrap().expect("runner b gets a book");
@@ -156,10 +199,28 @@ async fn embedding_leases_end_to_end() {
         );
     }
     assert!(
-        lease_next(db, "runner-c", 256).await.unwrap().is_none(),
+        lease_next(db, "runner-c", 200, queued)
+            .await
+            .unwrap()
+            .is_none(),
         "an archived book and one past its attempts are never leased"
     );
     assert_eq!(pending_summary(db).await.unwrap().pending_books, 0);
+    assert_eq!(
+        state_of(db, drained).await,
+        "done",
+        "completed by a lease, never handed out empty"
+    );
+    assert_eq!(
+        scalar_i64(
+            db,
+            "SELECT attempts::bigint FROM embedding_jobs WHERE book_id = $1",
+            drained
+        )
+        .await,
+        0,
+        "completing a book is not an attempt"
+    );
 
     // The runner holding the first lease died: its lease runs out.
     db.execute_raw(Statement::from_sql_and_values(
@@ -222,10 +283,15 @@ async fn embedding_leases_end_to_end() {
         .enumerate()
         .map(|(i, (digest, _))| (digest.clone(), unit(i)))
         .collect();
-    let stored = store_vectors(db, second.book_id, MODEL, &vectors)
+    let stored = store_vectors(db, second.book_id, MODEL, &vectors, queued)
         .await
         .unwrap();
     assert_eq!(stored.updated, 2);
+    assert_eq!(
+        state_of(db, second.book_id).await,
+        "pending",
+        "a live lease is completed by its release"
+    );
     let (one, other) = tokio::join!(
         release_lease(db, second.lease_id, None, queued),
         release_lease(db, second.lease_id, None, queued)
@@ -302,7 +368,9 @@ async fn storing_twice_changes_nothing() {
         .map(|(i, t)| (common::text_digest(t), unit(i)))
         .collect();
 
-    let first = store_vectors(db, book, MODEL, &items).await.unwrap();
+    let first = store_vectors(db, book, MODEL, &items, queued)
+        .await
+        .unwrap();
     assert_eq!(
         first,
         StoreOutcome {
@@ -312,7 +380,9 @@ async fn storing_twice_changes_nothing() {
         }
     );
     let replay: Vec<(String, Vec<f32>)> = items.iter().map(|(d, _)| (d.clone(), unit(7))).collect();
-    let second = store_vectors(db, book, MODEL, &replay).await.unwrap();
+    let second = store_vectors(db, book, MODEL, &replay, queued)
+        .await
+        .unwrap();
     assert_eq!(
         second,
         StoreOutcome {
@@ -341,7 +411,7 @@ async fn storing_twice_changes_nothing() {
         2
     );
     assert!(matches!(
-        store_vectors(db, book, "another-model", &items).await,
+        store_vectors(db, book, "another-model", &items, queued).await,
         Err(AppError::Conflict(_))
     ));
     harness.cleanup().await;
@@ -359,7 +429,9 @@ async fn unknown_digest_is_reported_not_written() {
         (common::text_digest(&elsewhere[0]), unit(0)),
         (common::text_digest("never stored"), unit(1)),
     ];
-    let outcome = store_vectors(db, book, MODEL, &items).await.unwrap();
+    let outcome = store_vectors(db, book, MODEL, &items, queued)
+        .await
+        .unwrap();
 
     assert_eq!(
         outcome,
@@ -387,7 +459,9 @@ async fn a_digest_shared_by_two_books_is_filled_once() {
     let second = waiting_book(&harness, "processing", &shared_text, MAX_ATTEMPTS, None).await;
 
     let items = vec![(common::text_digest(&shared_text[0]), unit(0))];
-    let outcome = store_vectors(db, first, MODEL, &items).await.unwrap();
+    let outcome = store_vectors(db, first, MODEL, &items, queued)
+        .await
+        .unwrap();
 
     assert_eq!(outcome.updated, 1);
     assert_eq!(waiting_chunks(db, first).await, 0);
@@ -396,7 +470,16 @@ async fn a_digest_shared_by_two_books_is_filled_once() {
         0,
         "the other edition took it too"
     );
-    let again = store_vectors(db, second, MODEL, &items).await.unwrap();
+    for book in [first, second] {
+        assert_eq!(
+            state_of(db, book).await,
+            "done",
+            "no lease holds either, so no release would complete it"
+        );
+    }
+    let again = store_vectors(db, second, MODEL, &items, queued)
+        .await
+        .unwrap();
     assert_eq!(again.already, 1, "and has nothing left to import");
     harness.cleanup().await;
 }

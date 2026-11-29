@@ -47,6 +47,25 @@ pub const CANARY_TEXTS: [&str; 2] = [
 /// Least cosine between a runner's canary vector and the server's own.
 const CANARY_MIN_COSINE: f64 = 0.99;
 
+/// Queues the job that finishes a book's ingestion (cards, recaps,
+/// publish). With Redis down it fails as 503: the caller's transaction
+/// rolls back, and the runner's retry queues it.
+async fn queue_finishing_job(
+    state: &AppState,
+    book_id: Uuid,
+    storage_path: String,
+) -> Result<String, AppError> {
+    let mut redis = state.get_redis_conn().await?;
+    publish_ingestion_job(&mut redis, book_id, &storage_path)
+        .await
+        .map_err(|e| {
+            tracing::error!(target: "server::runner", error = %e, %book_id, "Finishing job not queued");
+            AppError::ServiceUnavailable {
+                retry_after: REDIS_RETRY_AFTER_SECS,
+            }
+        })
+}
+
 /// The server's vectors of [`CANARY_TEXTS`], computed once per process.
 /// An embedder that is down answers 503, so the runner tries again later
 /// instead of spending a session on vectors no import could check.
@@ -89,14 +108,16 @@ async fn pending(State(state): State<Arc<AppState>>) -> Result<impl IntoResponse
     })))
 }
 
-/// The oldest waiting book's next slice, or 204 when nothing waits.
+/// The oldest waiting book's next slice, or 204 when nothing waits. A book
+/// with every vector already in is completed on the way, not leased.
 async fn lease(
     State(state): State<Arc<AppState>>,
     Json(req): Json<EmbeddingLeaseRequest>,
 ) -> Result<Response, HttpError> {
     req.validate()?;
     canary_vectors(&state).await?;
-    let Some(lease) = lease_next(&state.db, &req.runner, req.max_chunks).await? else {
+    let queue = |book: Uuid, path: String| queue_finishing_job(&state, book, path);
+    let Some(lease) = lease_next(&state.db, &req.runner, req.max_chunks, queue).await? else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
     tracing::info!(target: "server::runner", event = "runner.lease.granted", runner = %req.runner, lease_id = %lease.lease_id, book_id = %lease.book_id, passages = lease.chunks.len(), "Embedding lease granted");
@@ -144,17 +165,7 @@ async fn release(
     Json(req): Json<EmbeddingReleaseRequest>,
 ) -> Result<impl IntoResponse, HttpError> {
     req.validate()?;
-    let queue = async |book_id: Uuid, storage_path: String| {
-        let mut redis = state.get_redis_conn().await?;
-        publish_ingestion_job(&mut redis, book_id, &storage_path)
-            .await
-            .map_err(|e| {
-                tracing::error!(target: "server::runner", error = %e, %book_id, "Finishing job not queued");
-                AppError::ServiceUnavailable {
-                    retry_after: REDIS_RETRY_AFTER_SECS,
-                }
-            })
-    };
+    let queue = |book: Uuid, path: String| queue_finishing_job(&state, book, path);
     let outcome = release_lease(&state.db, lease_id, req.error.as_deref(), queue).await?;
     let dto = match outcome {
         ReleaseOutcome::Complete {
@@ -226,7 +237,8 @@ async fn import_vectors(
         .into_iter()
         .map(|v| (v.digest, v.embedding))
         .collect();
-    let outcome = store_vectors(&state.db, book_id, &req.model, &items).await?;
+    let queue = |book: Uuid, path: String| queue_finishing_job(&state, book, path);
+    let outcome = store_vectors(&state.db, book_id, &req.model, &items, queue).await?;
     if outcome.unknown > 0 {
         tracing::warn!(target: "server::runner", event = "runner.import.unknown_digests", %book_id, unknown = outcome.unknown, "Import carried digests the book does not have");
     }
