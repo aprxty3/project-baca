@@ -12,8 +12,10 @@ use uuid::Uuid;
 
 /// Minutes a lease holds without a heartbeat.
 pub const LEASE_TTL_MINUTES: i32 = 15;
-/// Most passages one lease hands out.
-pub const MAX_SLICE: u64 = 512;
+/// Most passages one lease hands out, and most vectors one import carries:
+/// 200 vectors of 768 values in Python's float repr are about 3.4 MB of
+/// JSON, inside the import's 4 MB body limit.
+pub const MAX_SLICE: u64 = 200;
 /// Leases a book may end in an error or abandon before the runner stops
 /// taking it; the fallback embeds it then.
 pub const MAX_ATTEMPTS: i32 = 3;

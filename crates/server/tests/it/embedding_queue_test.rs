@@ -179,7 +179,7 @@ async fn embedding_leases_end_to_end() {
             "POST",
             "/leases",
             Some(&bearer()),
-            serde_json::json!({ "runner": "runner-c", "max_chunks": 256 }),
+            serde_json::json!({ "runner": "runner-c", "max_chunks": 200 }),
         )
     };
     let (resp, again) = harness.send_json_request(lease_request()).await;

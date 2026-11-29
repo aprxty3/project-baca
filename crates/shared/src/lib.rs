@@ -963,7 +963,8 @@ pub fn validate_runner_name(name: &str) -> Result<(), validator::ValidationError
 pub struct EmbeddingLeaseRequest {
     #[validate(custom(function = "validate_runner_name"))]
     pub runner: String,
-    #[validate(range(min = 1, max = 512, message = "max_chunks is between 1 and 512"))]
+    /// At most 200, so the import of a whole slice fits its 4 MB body.
+    #[validate(range(min = 1, max = 200, message = "max_chunks is between 1 and 200"))]
     pub max_chunks: u64,
 }
 
@@ -1069,8 +1070,10 @@ pub struct EmbeddingVectorDto {
 pub struct EmbeddingImportRequest {
     #[validate(length(min = 1, max = 300, message = "model is 1-300 characters"))]
     pub model: String,
+    /// At most 200: in Python's float repr they are about 3.4 MB of JSON,
+    /// inside the 4 MB body limit.
     #[validate(
-        length(min = 1, max = 512, message = "an import carries 1 to 512 vectors"),
+        length(min = 1, max = 200, message = "an import carries 1 to 200 vectors"),
         nested
     )]
     pub vectors: Vec<EmbeddingVectorDto>,

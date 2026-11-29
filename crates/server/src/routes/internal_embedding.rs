@@ -29,7 +29,9 @@ use std::sync::Arc;
 use uuid::Uuid;
 use validator::Validate;
 
-/// 256 vectors as JSON take about 2.4 MB; every other route keeps axum's 2 MB.
+/// An import carries at most 200 vectors plus the canaries: in Python's
+/// float repr (17 significant digits, `", "` between values) that is about
+/// 3.4 MB of JSON. Every other route keeps axum's 2 MB.
 const IMPORT_BODY_LIMIT: usize = 4 * 1024 * 1024;
 
 /// Passages every lease carries and every import sends back embedded, so a
@@ -37,7 +39,7 @@ const IMPORT_BODY_LIMIT: usize = 4 * 1024 * 1024;
 /// vectors reach the index. Public domain: the opening of the preamble of
 /// the 1945 Constitution, which Indonesian law keeps out of copyright, and
 /// of Pride and Prejudice (1813).
-const CANARY_TEXTS: [&str; 2] = [
+pub const CANARY_TEXTS: [&str; 2] = [
     "Bahwa sesungguhnya kemerdekaan itu ialah hak segala bangsa dan oleh sebab itu, maka penjajahan di atas dunia harus dihapuskan, karena tidak sesuai dengan perikemanusiaan dan perikeadilan. Dan perjuangan pergerakan kemerdekaan Indonesia telah sampailah kepada saat yang berbahagia dengan selamat sentausa mengantarkan rakyat Indonesia ke depan pintu gerbang kemerdekaan Negara Indonesia, yang merdeka, bersatu, berdaulat, adil dan makmur.",
     "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered the rightful property of some one or other of their daughters.",
 ];

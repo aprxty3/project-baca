@@ -7,6 +7,7 @@
 
 use crate::common::{self, LogCapture, TestHarness};
 use crate::embedding_queue_test::{MODEL, texts, unit, waiting_book, waiting_chunks};
+use server::routes::internal_embedding::CANARY_TEXTS;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -67,6 +68,21 @@ async fn leased_book(
     )
     .await;
     (book, lease)
+}
+
+/// The server's own vectors of `texts`, as an honest runner would send them.
+async fn embedded(harness: &TestHarness, texts: &[String]) -> Vec<Vec<f32>> {
+    harness
+        .state
+        .embedding
+        .embed_passages(texts)
+        .await
+        .expect("mock embeds")
+}
+
+async fn canaries(harness: &TestHarness) -> Vec<Vec<f32>> {
+    let texts: Vec<String> = CANARY_TEXTS.iter().map(|t| t.to_string()).collect();
+    embedded(harness, &texts).await
 }
 
 fn import_body(passages: &[String]) -> Value {
@@ -173,7 +189,7 @@ async fn invalid_vectors_are_refused_before_anything_is_stored() {
     let mut long = unit(0);
     long[0] = 2.0;
     let short: Vec<f32> = unit(0)[..767].to_vec();
-    let many: Vec<Value> = (0..513)
+    let many: Vec<Value> = (0..201)
         .map(|_| json!({ "digest": digest, "embedding": [] }))
         .collect();
 
@@ -200,7 +216,7 @@ async fn invalid_vectors_are_refused_before_anything_is_stored() {
             ),
         ),
         ("no vectors", with(json!([]), canaries.clone())),
-        ("513 vectors", with(json!(many), canaries.clone())),
+        ("201 vectors", with(json!(many), canaries.clone())),
         (
             "one canary",
             with(
@@ -423,5 +439,62 @@ async fn a_release_without_redis_keeps_the_lease_for_the_retry() {
     }
     assert_eq!(job_state(&harness, book).await, ("done".to_string(), None));
     assert_eq!(queued_jobs(&harness, book).await, 1);
+    harness.cleanup().await;
+}
+
+/// JSON as Python's `json.dumps` writes it (`", "` and `": "`), every value
+/// with 17 significant digits: the longest a float repr gets.
+fn python_json(digests: &[String], vectors: &[Vec<f32>], canaries: &[Vec<f32>]) -> String {
+    let floats = |v: &[f32]| {
+        let values: Vec<String> = v
+            .iter()
+            .map(|x| format!("{:.16e}", f64::from(*x)))
+            .collect();
+        format!("[{}]", values.join(", "))
+    };
+    let items: Vec<String> = digests
+        .iter()
+        .zip(vectors)
+        .map(|(d, v)| format!(r#"{{"digest": "{d}", "embedding": {}}}"#, floats(v)))
+        .collect();
+    let canaries: Vec<String> = canaries.iter().map(|c| floats(c)).collect();
+    format!(
+        r#"{{"model": "{MODEL}", "vectors": [{}], "canaries": [{}]}}"#,
+        items.join(", "),
+        canaries.join(", ")
+    )
+}
+
+#[tokio::test]
+async fn a_full_import_fits_the_body_limit_and_one_more_vector_is_refused() {
+    let harness = runner_harness().await;
+    let passages = texts(201);
+    let (book, _) = leased_book(&harness, &passages, 30, 0).await;
+    let digests: Vec<String> = passages.iter().map(|t| common::text_digest(t)).collect();
+    let vectors = embedded(&harness, &passages).await;
+    let canaries = canaries(&harness).await;
+    let send = |body: String| {
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("{BASE}/books/{book}/vectors"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, bearer())
+            .body(Body::from(body))
+            .unwrap();
+        harness.send_json_request(req)
+    };
+
+    let over = python_json(&digests, &vectors, &canaries);
+    assert!(over.len() < 4 * 1024 * 1024, "{} bytes", over.len());
+    let (resp, answer) = send(over).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["code"], "VALIDATION_FAILED");
+
+    let full = python_json(&digests[..200], &vectors[..200], &canaries);
+    assert!(full.len() > 3_000_000, "{} bytes", full.len());
+    let (resp, answer) = send(full).await;
+    assert_eq!(resp.status(), StatusCode::OK, "{answer}");
+    assert_eq!(answer["data"]["updated"], 200);
+    assert_eq!(waiting_chunks(&harness.state.db, book).await, 1);
     harness.cleanup().await;
 }
