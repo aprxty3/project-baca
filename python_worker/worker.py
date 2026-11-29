@@ -113,6 +113,7 @@ class Settings:
     reclaim_idle_ms: int = field(
         default_factory=lambda: int(env("RECLAIM_IDLE_MS", "300000"))
     )
+    heartbeat_url: str = field(default_factory=lambda: env("WORKER_HEARTBEAT_URL"))
     limits: EpubLimits = field(default_factory=EpubLimits)
 
 
@@ -1529,6 +1530,27 @@ def is_alive() -> bool:
     return age <= HEARTBEAT_MAX_AGE_S
 
 
+HEARTBEAT_PING_EVERY_S = 300.0
+_last_ping: float | None = None
+
+
+def ping_heartbeat(redis_client, settings: Settings) -> None:
+    """Tells the dead-man check the worker is alive, at most every five
+    minutes; a missed ping is logged and never stops ingestion."""
+    global _last_ping
+    now = time.monotonic()
+    if not settings.heartbeat_url or (
+        _last_ping is not None and now - _last_ping < HEARTBEAT_PING_EVERY_S
+    ):
+        return
+    # Set before the attempt: a dead URL is not retried on every loop turn.
+    _last_ping = now
+    try:
+        urllib.request.urlopen(settings.heartbeat_url, timeout=10).close()
+    except Exception as exc:  # noqa: BLE001 - the ping is best effort
+        LOG.warning("heartbeat ping failed: %s", exc)
+
+
 def claim_heartbeat_seconds(reclaim_idle_ms: int) -> float:
     """Refresh often enough that an entry never looks idle to `XAUTOCLAIM`."""
     return max(0.2, min(60.0, reclaim_idle_ms / 3000))
@@ -1548,6 +1570,7 @@ def keep_claimed(redis_client, settings: Settings, consumer: str, msg_id: str):
     def beat() -> None:
         while not stop.wait(interval):
             mark_alive()
+            ping_heartbeat(redis_client, settings)
             try:
                 redis_client.xclaim(
                     settings.stream, settings.group, consumer, 0, [msg_id], justid=True
@@ -1627,6 +1650,7 @@ def run(once: bool = False, settings: Settings | None = None) -> int:
     cursor = "0-0"
     while True:
         mark_alive()
+        ping_heartbeat(redis_client, settings)
         entries, cursor = reclaim_idle(redis_client, settings, consumer, cursor)
         if not entries:
             try:
