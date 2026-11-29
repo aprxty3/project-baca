@@ -1003,6 +1003,9 @@ class FakeCursor:
     def fetchone(self):
         return ("Title", "Author", "en", self.status)
 
+    def fetchall(self):
+        return []
+
     def close(self):
         pass
 
@@ -1576,9 +1579,10 @@ class RecordingDb:
     """A connection and cursor in one that logs statements and commits in
     order, so a test can see which work ran inside which transaction."""
 
-    def __init__(self, status="draft", chunks=0):
+    def __init__(self, status="draft", rows=()):
         self.status = status
-        self.chunks = chunks
+        # Stored chunks: (chapter id, index, digest, has a vector).
+        self.rows = [list(row) for row in rows]
         self.events: list[tuple] = []
         self.rowcount = 1
         self.chapters = 0
@@ -1594,9 +1598,16 @@ class RecordingDb:
         if last.startswith("INSERT INTO chapters"):
             self.chapters += 1
             return (f"chapter-{self.chapters}",)
-        if last.startswith("SELECT COUNT(*) FROM book_chunks"):
-            return (self.chunks,)
         return ("Title", "Author", "en", self.status)
+
+    def fetchall(self):
+        if self.events[-1][1].startswith("SELECT chapter_id::text"):
+            return self.rows
+        return []
+
+    def chunk_rows(self) -> list[tuple]:
+        """The chunks this run committed, as a later run would read them."""
+        return [(p[2], p[3], p[6], p[7] is not None) for _, _, p in self.committed("INSERT INTO book_chunks")]
 
     def commit(self):
         self.events.append(("commit",))
@@ -1703,7 +1714,7 @@ class IngestionTransactionTest(unittest.TestCase):
         self.assertEqual(first.uncommitted(), [], "nothing was left half written")
         self.assertEqual(len(embedded), 2)
 
-        second = RecordingDb(status="processing", chunks=2)
+        second = RecordingDb(status="processing", rows=first.chunk_rows())
         self.run_job(second, batches, redis_client, embed)
         self.assertEqual(len(embedded), 2, "the committed chunks were not embedded again")
         self.assertEqual(second.committed("DELETE FROM book_chunks"), [], "nor deleted")
@@ -1718,9 +1729,10 @@ class IngestionTransactionTest(unittest.TestCase):
         calls = []
         embed = lambda texts, *_: calls.append(len(texts)) or [[0.5] * 768] * len(texts)  # noqa: E731
         batches = FakeBatches(card_or_recap, retrieve_error=worker.WorkerShutdown("x"))
+        first = RecordingDb()
         with self.assertRaises(worker.WorkerShutdown):
-            self.run_job(RecordingDb(), batches, redis_client, embed)
-        second = RecordingDb(status="processing", chunks=1)
+            self.run_job(first, batches, redis_client, embed)
+        second = RecordingDb(status="processing", rows=first.chunk_rows()[:1])
         self.run_job(second, batches, redis_client, embed)
         self.assertEqual(sum(calls), 4, "both runs embedded both chunks")
         self.assertEqual(len(second.committed("DELETE FROM book_chunks")), 1)

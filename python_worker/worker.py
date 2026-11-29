@@ -1202,17 +1202,73 @@ def insert_chunk(cur, book_id: str, chapter_id: str, index: int, text: str, anch
     )
 
 
-def await_runner(cur, book_id: str, job_id: str, storage_path: str, total: int) -> None:
-    """Records the book as waiting for the runner. A new ingestion of the
-    same book starts the row over: count, attempts, and lease."""
+def await_runner(conn, cur, redis_client, job_id: str, fields: dict, total: int, waiting: int) -> bool:
+    """Records the book as waiting for ``waiting`` of its ``total`` distinct
+    passages and commits it with whatever chunks the transaction holds, so
+    the runner never leases half a book. A new ingestion of the same book
+    starts the row over: count, attempts, and lease. Returns False: the job
+    ends here, and the server queues the next one once every vector is in."""
+    book_id = fields["book_id"]
     cur.execute(
-        """INSERT INTO embedding_jobs (book_id, job_id, storage_path, model, total_chunks)
-           VALUES (%s, %s, %s, %s, %s)
+        """INSERT INTO embedding_jobs (book_id, job_id, storage_path, model, total_chunks, done_chunks)
+           VALUES (%s, %s, %s, %s, %s, %s)
            ON CONFLICT (book_id) DO UPDATE SET job_id = EXCLUDED.job_id, storage_path = EXCLUDED.storage_path,
-               model = EXCLUDED.model, total_chunks = EXCLUDED.total_chunks, state = 'pending', done_chunks = 0,
-               attempts = 0, last_error = NULL, lease_id = NULL, leased_until = NULL, updated_at = NOW()""",
-        (book_id, job_id, storage_path, EMBEDDING_MODEL, total),
+               model = EXCLUDED.model, total_chunks = EXCLUDED.total_chunks, state = 'pending',
+               done_chunks = EXCLUDED.done_chunks, attempts = 0, last_error = NULL,
+               lease_id = NULL, leased_until = NULL, updated_at = NOW()""",
+        (book_id, job_id, fields["storage_path"], EMBEDDING_MODEL, total, total - waiting),
     )
+    conn.commit()
+    set_job(redis_client, job_id, "awaiting_embedding", 60)
+    LOG.info("book %s awaits %d passage vectors", book_id, waiting)
+    return False
+
+
+def store_chunks(conn, cur, redis_client, settings: Settings, job_id: str, fields: dict, pending: list) -> bool:
+    """Writes the book's chunks with their vectors, computed here in `local`
+    mode and left to the runner in `colab` mode. Chunks already stored for
+    the same text are kept when they all carry a vector. Returns False when
+    the book now waits for the runner."""
+    book_id = fields["book_id"]
+    layout = sorted((chapter_id, index, text_digest(text)) for chapter_id, index, text, _ in pending)
+    cur.execute(
+        """SELECT chapter_id::text, chunk_index, text_digest, embedding IS NOT NULL
+           FROM book_chunks WHERE book_id = %s""",
+        (book_id,),
+    )
+    stored = cur.fetchall()
+    conn.commit()
+    same_text = sorted((row[0], row[1], row[2]) for row in stored) == layout
+    if same_text and all(row[3] for row in stored):
+        # A resumed job, or the one the server queued once the runner brought
+        # every vector: straight to the batches.
+        LOG.info("job %s: %d chunks already embedded", job_id, len(stored))
+        return True
+    colab = embedding_mode(fields, settings) == "colab"
+    total = len({digest for _, _, digest in layout})
+    if same_text and colab:
+        # The rows stay: the runner may be writing their vectors right now.
+        waiting = len({row[2] for row in stored if not row[3]})
+        return await_runner(conn, cur, redis_client, job_id, fields, total, waiting)
+    # A rerun replaces every chunk; the book is not published, so no reader
+    # sees it half embedded.
+    cur.execute("DELETE FROM book_chunks WHERE book_id = %s", (book_id,))
+    if colab:
+        for chapter_id, index, text, anchor in pending:
+            insert_chunk(cur, book_id, chapter_id, index, text, anchor, None)
+        return await_runner(conn, cur, redis_client, job_id, fields, total, total)
+    conn.commit()
+    for offset in range(0, len(pending), 20):
+        batch = pending[offset : offset + 20]
+        # No transaction is open while the model works.
+        vectors = embed_batch([text for _, _, text, _ in batch], settings, job_id)
+        for (chapter_id, index, text, anchor), vector in zip(batch, vectors):
+            literal = "[" + ",".join(repr(v) for v in vector) + "]"
+            insert_chunk(cur, book_id, chapter_id, index, text, anchor, literal)
+        conn.commit()
+        done = min(offset + 20, len(pending))
+        set_job(redis_client, job_id, "embedding", 55 + int(20 * done / len(pending)))
+    return True
 
 
 def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
@@ -1358,42 +1414,8 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
             raise PermanentJobError("EPUB yields no passages to embed")
 
         set_job(redis_client, job_id, "embedding", 55)
-        if embedding_mode(fields, settings) == "colab":
-            # The chunks and the queue row commit together, so the runner
-            # never leases half a book.
-            cur.execute("DELETE FROM book_chunks WHERE book_id = %s", (book_id,))
-            for chapter_id, index, text, anchor in pending:
-                insert_chunk(cur, book_id, chapter_id, index, text, anchor, None)
-            waiting = len({text_digest(text) for _, _, text, _ in pending})
-            await_runner(cur, book_id, job_id, storage_path, waiting)
-            conn.commit()
-            set_job(redis_client, job_id, "awaiting_embedding", 60)
-            LOG.info("book %s awaits %d passage vectors", book_id, waiting)
+        if not store_chunks(conn, cur, redis_client, settings, job_id, fields, pending):
             return
-        embedded =_digest([EMBEDDING_MODEL, [(c, i, text) for c, i, text, _ in pending]])
-        cur.execute("SELECT COUNT(*) FROM book_chunks WHERE book_id = %s", (book_id,))
-        stored = cur.fetchone()[0]
-        conn.commit()
-        if redis_client.hget(f"job:{job_id}", "embedded") == embedded and stored == len(pending):
-            # A resumed job whose chunks all committed: straight to the batches.
-            LOG.info("job %s: %d chunks already embedded", job_id, stored)
-            pending = []
-        else:
-            # A rerun replaces every chunk; the book is not published, so no
-            # reader sees it half embedded.
-            cur.execute("DELETE FROM book_chunks WHERE book_id = %s", (book_id,))
-            conn.commit()
-        for offset in range(0, len(pending), 20):
-            batch = pending[offset : offset + 20]
-            # No transaction is open while the model works.
-            vectors = embed_batch([text for _, _, text, _ in batch], settings, job_id)
-            for (chapter_id, index, text, anchor), vector in zip(batch, vectors):
-                literal = "[" + ",".join(repr(v) for v in vector) + "]"
-                insert_chunk(cur, book_id, chapter_id, index, text, anchor, literal)
-            conn.commit()
-            done = min(offset + 20, len(pending))
-            set_job(redis_client, job_id, "embedding", 55 + int(20 * done / len(pending)))
-        write_job(redis_client, job_id, lambda pipe, key: pipe.hset(key, "embedded", embedded))
 
         # Archived while the model worked: the batches would be paid for nothing.
         cur.execute("SELECT status FROM books WHERE id = %s", (book_id,))

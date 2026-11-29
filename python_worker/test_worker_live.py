@@ -325,6 +325,30 @@ class ColabModeLiveTest(unittest.TestCase):
         pending = self.probe.client.xpending(self.probe.settings.stream, self.probe.settings.group)
         self.assertEqual(pending["pending"], 0, "the entry is acknowledged; no worker waits on it")
 
+    def test_a_job_before_the_vectors_keeps_the_chunks_and_queues_the_book_again(self):
+        self.probe.run_job()
+        ids = self.probe.query("SELECT id::text FROM book_chunks WHERE book_id = %s ORDER BY id")
+        second = self.probe.run_job()
+        self.assertEqual(self.probe.query("SELECT id::text FROM book_chunks WHERE book_id = %s ORDER BY id"), ids)
+        self.assertEqual(
+            self.probe.query("SELECT state, job_id FROM embedding_jobs WHERE book_id = %s"), [["pending", second]]
+        )
+
+    def test_the_book_publishes_once_every_vector_has_arrived(self):
+        self.probe.run_job()
+        # What the runner's import leaves behind.
+        self.probe.query(
+            "UPDATE book_chunks SET embedding = array_fill(0.036, ARRAY[768])::vector WHERE book_id = %s RETURNING id"
+        )
+        embed = mock.Mock()
+        with self.assertLogs("ingestion", "INFO") as logs:
+            job_id = self.probe.run_job(embed)
+
+        embed.assert_not_called()
+        self.assertTrue(any("2 chunks already embedded" in line for line in logs.output), logs.output)
+        self.assertEqual(self.probe.query("SELECT status FROM books WHERE id = %s"), [["published"]])
+        self.assertEqual(self.probe.client.hget(f"job:{job_id}", "status"), "published")
+
 
 @unittest.skipUnless(services_up(), "live Redis required")
 class JobTtlLiveTest(unittest.TestCase):
