@@ -1536,7 +1536,9 @@ _last_ping: float | None = None
 
 def ping_heartbeat(redis_client, settings: Settings) -> None:
     """Tells the dead-man check the worker is alive, at most every five
-    minutes; a missed ping is logged and never stops ingestion."""
+    minutes, and fails it while dead letters wait for the curator. The body
+    carries only the DLQ length; a missed ping is logged and never stops
+    ingestion."""
     global _last_ping
     now = time.monotonic()
     if not settings.heartbeat_url or (
@@ -1546,7 +1548,11 @@ def ping_heartbeat(redis_client, settings: Settings) -> None:
     # Set before the attempt: a dead URL is not retried on every loop turn.
     _last_ping = now
     try:
-        urllib.request.urlopen(settings.heartbeat_url, timeout=10).close()
+        # Without Redis the worker cannot work, so no ping goes out at all.
+        dlq = int(redis_client.xlen(settings.dlq_stream))
+        url = settings.heartbeat_url.rstrip("/") + ("/fail" if dlq else "")
+        body = f"dlq_length={dlq}".encode()
+        urllib.request.urlopen(urllib.request.Request(url, data=body), timeout=10).close()
     except Exception as exc:  # noqa: BLE001 - the ping is best effort
         LOG.warning("heartbeat ping failed: %s", exc)
 

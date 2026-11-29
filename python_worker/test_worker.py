@@ -1138,7 +1138,12 @@ class DeadManPingTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.urlopen = worker.urllib.request.urlopen
         self.client = mock.Mock()
+        self.client.xlen.return_value = 0
         self.settings = worker.Settings(heartbeat_url=self.URL)
+
+    def sent(self):
+        request = self.urlopen.call_args.args[0]
+        return request.full_url, request.data
 
     def test_an_empty_url_sends_nothing(self):
         worker.ping_heartbeat(self.client, worker.Settings(heartbeat_url=""))
@@ -1160,6 +1165,22 @@ class DeadManPingTest(unittest.TestCase):
             worker.ping_heartbeat(self.client, self.settings)
         self.assertIn("heartbeat ping failed", logs.output[0])
 
+    def test_an_empty_dlq_pings_success_with_its_length(self):
+        worker.ping_heartbeat(self.client, self.settings)
+        self.client.xlen.assert_called_once_with(self.settings.dlq_stream)
+        self.assertEqual(self.sent(), (self.URL, b"dlq_length=0"))
+
+    def test_dead_letters_fail_the_check(self):
+        self.client.xlen.return_value = 3
+        worker.ping_heartbeat(self.client, self.settings)
+        self.assertEqual(self.sent(), (self.URL + "/fail", b"dlq_length=3"))
+
+    def test_an_unreachable_redis_sends_no_ping(self):
+        self.client.xlen.side_effect = ConnectionError("refused")
+        with self.assertLogs("ingestion", "WARNING"):
+            worker.ping_heartbeat(self.client, self.settings)
+        self.urlopen.assert_not_called()
+
     def test_an_idle_loop_pings(self):
         self.client.xautoclaim.return_value = ["0-0", [], []]
         self.client.xreadgroup.return_value = []
@@ -1168,6 +1189,7 @@ class DeadManPingTest(unittest.TestCase):
              mock.patch.object(worker, "mark_alive"):
             worker.run(once=True, settings=self.settings)
         self.assertEqual(self.urlopen.call_count, 1)
+        self.assertEqual(self.sent(), (self.URL, b"dlq_length=0"))
 
 
 class DatabaseUrlTest(unittest.TestCase):
