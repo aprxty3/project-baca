@@ -7,7 +7,9 @@
 //! has spent its attempts, which no lease takes.
 
 use crate::common::{self, TestHarness};
+use crate::internal_embedding_test::{bearer, runner_call, runner_harness};
 
+use axum::http::StatusCode;
 use infra::entities::{book_chunks, chapters, embedding_jobs};
 use infra::repositories::embedding_repository::{
     MAX_ATTEMPTS, ReleaseOutcome, StoreOutcome, extend_lease, lease_next, pending_summary,
@@ -17,20 +19,23 @@ use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseConnection, Set, Statem
 use shared::AppError;
 use uuid::Uuid;
 
-const MODEL: &str = "probe-model@rev/onnx/model.onnx";
+pub(crate) const MODEL: &str = "probe-model@rev/onnx/model.onnx";
 
-fn unit(hot: usize) -> Vec<f32> {
+pub(crate) fn unit(hot: usize) -> Vec<f32> {
     let mut v = vec![0.0f32; 768];
     v[hot] = 1.0;
     v
 }
 
-/// A book in `status` whose passages `texts` wait for their vectors.
-async fn waiting_book(
+/// A book in `status` whose passages `texts` wait for their vectors, held
+/// by `lease` (id and end) from the moment its queue row exists, so no
+/// parallel lease can take it first.
+pub(crate) async fn waiting_book(
     harness: &TestHarness,
     status: &str,
     texts: &[String],
     attempts: i32,
+    lease: Option<(Uuid, chrono::DateTime<chrono::Utc>)>,
 ) -> Uuid {
     let db = &harness.state.db;
     let book_id = common::seed_book(harness, status).await;
@@ -70,9 +75,9 @@ async fn waiting_book(
         storage_path: Set(format!("raw-epubs/{book_id}.epub")),
         model: Set(MODEL.to_string()),
         state: Set("pending".to_string()),
-        lease_id: Set(None),
-        runner: Set(None),
-        leased_until: Set(None),
+        lease_id: Set(lease.map(|(id, _)| id)),
+        runner: Set(lease.map(|_| "probe".to_string())),
+        leased_until: Set(lease.map(|(_, until)| until.into())),
         heartbeat_at: Set(None),
         done_chunks: Set(0),
         total_chunks: Set(texts.len() as i32),
@@ -93,14 +98,14 @@ async fn queued(_book_id: Uuid, storage_path: String) -> Result<String, AppError
 }
 
 /// Passages no other test, and no other run, shares.
-fn texts(count: usize) -> Vec<String> {
+pub(crate) fn texts(count: usize) -> Vec<String> {
     let tag = Uuid::new_v4();
     (0..count)
         .map(|i| format!("Probe passage {i} of {tag}."))
         .collect()
 }
 
-async fn scalar_i64(db: &DatabaseConnection, sql: &str, book_id: Uuid) -> i64 {
+pub(crate) async fn scalar_i64(db: &DatabaseConnection, sql: &str, book_id: Uuid) -> i64 {
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             db.get_database_backend(),
@@ -113,7 +118,7 @@ async fn scalar_i64(db: &DatabaseConnection, sql: &str, book_id: Uuid) -> i64 {
     row.try_get_by_index::<i64>(0).expect("bigint")
 }
 
-async fn waiting_chunks(db: &DatabaseConnection, book_id: Uuid) -> i64 {
+pub(crate) async fn waiting_chunks(db: &DatabaseConnection, book_id: Uuid) -> i64 {
     scalar_i64(
         db,
         "SELECT count(*) FROM book_chunks WHERE book_id = $1 AND embedding IS NULL",
@@ -124,12 +129,12 @@ async fn waiting_chunks(db: &DatabaseConnection, book_id: Uuid) -> i64 {
 
 #[tokio::test]
 async fn embedding_leases_end_to_end() {
-    let harness = TestHarness::new().await;
+    let harness = runner_harness().await;
     let db = &harness.state.db;
-    let a = waiting_book(&harness, "processing", &texts(2), 0).await;
-    let b = waiting_book(&harness, "processing", &texts(2), 0).await;
-    let archived = waiting_book(&harness, "archived", &texts(1), 0).await;
-    let spent = waiting_book(&harness, "processing", &texts(1), MAX_ATTEMPTS).await;
+    let a = waiting_book(&harness, "processing", &texts(2), 0, None).await;
+    let b = waiting_book(&harness, "processing", &texts(2), 0, None).await;
+    let archived = waiting_book(&harness, "archived", &texts(1), 0, None).await;
+    let spent = waiting_book(&harness, "processing", &texts(1), MAX_ATTEMPTS, None).await;
     assert_eq!(pending_summary(db).await.unwrap().pending_books, 2);
 
     let (first, second) = tokio::join!(
@@ -168,12 +173,37 @@ async fn embedding_leases_end_to_end() {
         extend_lease(db, first.lease_id, 0).await,
         Err(AppError::Conflict(_))
     ));
-    let again = lease_next(db, "runner-c", 256)
-        .await
-        .unwrap()
-        .expect("an expired lease frees its book");
-    assert_eq!(again.book_id, first.book_id);
-    assert_ne!(again.lease_id, first.lease_id);
+    // Through the route: the runner's view of the same lease.
+    let lease_request = || {
+        runner_call(
+            "POST",
+            "/leases",
+            Some(&bearer()),
+            serde_json::json!({ "runner": "runner-c", "max_chunks": 256 }),
+        )
+    };
+    let (resp, again) = harness.send_json_request(lease_request()).await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "an expired lease frees its book: {again}"
+    );
+    let again = &again["data"];
+    assert_eq!(again["book_id"], first.book_id.to_string());
+    assert_ne!(again["lease_id"], first.lease_id.to_string());
+    assert_eq!(again["model"], MODEL);
+    assert_eq!(again["prefix"], infra::ai::embedding::PASSAGE_PREFIX);
+    assert_eq!(again["chunks"].as_array().map(Vec::len), Some(2));
+    assert_eq!(again["canaries"].as_array().map(Vec::len), Some(2));
+    let again_lease: Uuid = again["lease_id"]
+        .as_str()
+        .and_then(|s| s.parse().ok())
+        .expect("lease id");
+    assert_eq!(
+        harness.send_request(lease_request()).await.status(),
+        StatusCode::NO_CONTENT,
+        "nothing left to lease"
+    );
     assert_eq!(
         scalar_i64(
             db,
@@ -235,7 +265,7 @@ async fn embedding_leases_end_to_end() {
         1
     );
 
-    let failed = release_lease(db, again.lease_id, Some("colab exec timed out"), queued)
+    let failed = release_lease(db, again_lease, Some("colab exec timed out"), queued)
         .await
         .unwrap();
     assert_eq!(
@@ -265,7 +295,7 @@ async fn storing_twice_changes_nothing() {
     let harness = TestHarness::new().await;
     let db = &harness.state.db;
     let passages = texts(2);
-    let book = waiting_book(&harness, "processing", &passages, MAX_ATTEMPTS).await;
+    let book = waiting_book(&harness, "processing", &passages, MAX_ATTEMPTS, None).await;
     let items: Vec<(String, Vec<f32>)> = passages
         .iter()
         .enumerate()
@@ -321,9 +351,9 @@ async fn storing_twice_changes_nothing() {
 async fn unknown_digest_is_reported_not_written() {
     let harness = TestHarness::new().await;
     let db = &harness.state.db;
-    let book = waiting_book(&harness, "processing", &texts(1), MAX_ATTEMPTS).await;
+    let book = waiting_book(&harness, "processing", &texts(1), MAX_ATTEMPTS, None).await;
     let elsewhere = texts(1);
-    let other = waiting_book(&harness, "processing", &elsewhere, MAX_ATTEMPTS).await;
+    let other = waiting_book(&harness, "processing", &elsewhere, MAX_ATTEMPTS, None).await;
 
     let items = vec![
         (common::text_digest(&elsewhere[0]), unit(0)),
@@ -353,8 +383,8 @@ async fn a_digest_shared_by_two_books_is_filled_once() {
     let harness = TestHarness::new().await;
     let db = &harness.state.db;
     let shared_text = texts(1);
-    let first = waiting_book(&harness, "processing", &shared_text, MAX_ATTEMPTS).await;
-    let second = waiting_book(&harness, "processing", &shared_text, MAX_ATTEMPTS).await;
+    let first = waiting_book(&harness, "processing", &shared_text, MAX_ATTEMPTS, None).await;
+    let second = waiting_book(&harness, "processing", &shared_text, MAX_ATTEMPTS, None).await;
 
     let items = vec![(common::text_digest(&shared_text[0]), unit(0))];
     let outcome = store_vectors(db, first, MODEL, &items).await.unwrap();
