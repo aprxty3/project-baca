@@ -99,6 +99,9 @@ class Settings:
     embedding_dim: int = field(
         default_factory=lambda: int(env("EMBEDDING_DIMENSION", env("AI_DIMENSION", "768")))
     )
+    # `local` embeds passages here; `colab` stores them without vectors for
+    # the external runner (ADR-52).
+    embedding_mode: str = field(default_factory=lambda: env("EMBEDDING_MODE") or "local")
     # Cards and recaps; the SDK reads ANTHROPIC_API_KEY itself.
     llm_model: str = field(default_factory=lambda: env("LLM_MODEL_NAME", "claude-sonnet-5-5"))
     batch_poll_seconds: float = field(
@@ -752,6 +755,13 @@ EMBEDDING_MODEL = "onnx-community/embeddinggemma-300m-ONNX@5090578d9565bb06545b4
 EMBED_MAX_TOKENS = 2048
 
 
+def text_digest(text: str) -> str:
+    """Fingerprint of what the model reads for a passage, model included, so
+    a vector is reused only for the same text under the same model. A chunk
+    stored before digests existed has none and is never reused."""
+    return hashlib.sha256(f"{EMBEDDING_MODEL}\n{PASSAGE_PREFIX}{text}".encode("utf-8")).hexdigest()
+
+
 def count_tokens(texts: list[str], settings: Settings, job_id: str = "") -> list[int]:
     """Tokens the model reads for each passage, from the service's own
     tokenizer (no model run, so a reader's query is not held up)."""
@@ -1172,8 +1182,124 @@ def curator_reason(exc: BaseException) -> str:
     return f"Unexpected {type(exc).__name__}; the worker log has the details"
 
 
-def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
-    """Runs the full 5-phase pipeline for one stream message (raises on failure).
+EMBEDDING_MODES = ("local", "colab")
+
+
+def embedding_mode(fields: dict, settings: Settings) -> str:
+    """A job that asks for `embed=local` (the fallback) embeds here whatever
+    the worker's mode."""
+    return "local" if fields.get("embed") == "local" else settings.embedding_mode
+
+
+def insert_chunk(cur, book_id: str, chapter_id: str, index: int, text: str, anchor, vector) -> None:
+    """One chunk; ``vector`` is a pgvector literal, or None while the passage
+    waits for the runner."""
+    cur.execute(
+        """INSERT INTO book_chunks
+           (id, book_id, chapter_id, chunk_index, chunk_text, cfi_range, text_digest, embedding)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s::vector)""",
+        (str(uuid.uuid4()), book_id, chapter_id, index, text, anchor, text_digest(text), vector),
+    )
+
+
+def await_runner(conn, cur, redis_client, job_id: str, fields: dict, total: int, waiting: int) -> bool:
+    """Records the book as waiting for ``waiting`` of its ``total`` distinct
+    passages and commits it with whatever chunks the transaction holds, so
+    the runner never leases half a book. A new ingestion of the same book
+    starts the row over: count, attempts, and lease. Returns False: the job
+    ends here, and the server queues the next one once every vector is in."""
+    book_id = fields["book_id"]
+    cur.execute(
+        """INSERT INTO embedding_jobs (book_id, job_id, storage_path, model, total_chunks, done_chunks)
+           VALUES (%s, %s, %s, %s, %s, %s)
+           ON CONFLICT (book_id) DO UPDATE SET job_id = EXCLUDED.job_id, storage_path = EXCLUDED.storage_path,
+               model = EXCLUDED.model, total_chunks = EXCLUDED.total_chunks, state = 'pending',
+               done_chunks = EXCLUDED.done_chunks, attempts = 0, last_error = NULL,
+               lease_id = NULL, leased_until = NULL, updated_at = NOW()""",
+        (book_id, job_id, fields["storage_path"], EMBEDDING_MODEL, total, total - waiting),
+    )
+    conn.commit()
+    set_job(redis_client, job_id, "awaiting_embedding", 60)
+    LOG.info("book %s awaits %d passage vectors", book_id, waiting)
+    return False
+
+
+def known_vectors(cur, digests: list[str]) -> dict[str, str]:
+    """Vectors already stored for these digests in any book, as pgvector
+    literals. A digest names the model and the text, so its vector holds
+    wherever the digest appears: a rerun, a replay, or another edition. A
+    chunk without a digest never matches."""
+    cur.execute(
+        """SELECT DISTINCT ON (text_digest) text_digest, embedding::text
+           FROM book_chunks WHERE text_digest = ANY(%s) AND embedding IS NOT NULL""",
+        (sorted(set(digests)),),
+    )
+    return {digest: vector for digest, vector in cur.fetchall()}
+
+
+def store_chunks(conn, cur, redis_client, settings: Settings, job_id: str, fields: dict, pending: list) -> bool:
+    """Writes the book's chunks with their vectors: reused by digest where
+    any book has one, the rest computed here in `local` mode and left to the
+    runner in `colab` mode. Chunks already stored for the same text are kept
+    when they all carry a vector. Returns False when the book now waits for
+    the runner."""
+    book_id = fields["book_id"]
+    rows = [(chunk, text_digest(chunk[2])) for chunk in pending]
+    layout = sorted((chapter_id, index, digest) for (chapter_id, index, _, _), digest in rows)
+    # A chunk without a digest matches no layout: its vector is re-embedded.
+    cur.execute(
+        """SELECT chapter_id::text, chunk_index, COALESCE(text_digest, ''), embedding IS NOT NULL
+           FROM book_chunks WHERE book_id = %s""",
+        (book_id,),
+    )
+    stored = cur.fetchall()
+    conn.commit()
+    same_text = sorted((row[0], row[1], row[2]) for row in stored) == layout
+    if same_text and all(row[3] for row in stored):
+        # A resumed job, or the one the server queued once the runner brought
+        # every vector: straight to the batches.
+        LOG.info("job %s: %d chunks already embedded", job_id, len(stored))
+        return True
+    colab = embedding_mode(fields, settings) == "colab"
+    total = len({digest for _, _, digest in layout})
+    if same_text and colab:
+        # The rows stay: the runner may be writing their vectors right now.
+        waiting = len({row[2] for row in stored if not row[3]})
+        return await_runner(conn, cur, redis_client, job_id, fields, total, waiting)
+    # Read before the delete below, so this book's own vectors count too.
+    known = known_vectors(cur, [digest for _, digest in rows])
+    missing = len({digest for _, digest in rows if digest not in known})
+    LOG.info("job %s: %d passages to embed", job_id, missing)
+    # A rerun replaces every chunk; the book is not published, so no reader
+    # sees it half embedded.
+    cur.execute("DELETE FROM book_chunks WHERE book_id = %s", (book_id,))
+    if colab:
+        for (chapter_id, index, text, anchor), digest in rows:
+            insert_chunk(cur, book_id, chapter_id, index, text, anchor, known.get(digest))
+        if missing:
+            return await_runner(conn, cur, redis_client, job_id, fields, total, missing)
+        conn.commit()
+        return True
+    conn.commit()
+    for offset in range(0, len(rows), 20):
+        batch = rows[offset : offset + 20]
+        # Each new text once, however often the batch repeats it.
+        new = {digest: text for (_, _, text, _), digest in batch if digest not in known}
+        if new:
+            # No transaction is open while the model works.
+            vectors = embed_batch(list(new.values()), settings, job_id)
+            known.update((d, "[" + ",".join(repr(v) for v in vector) + "]") for d, vector in zip(new, vectors))
+        for (chapter_id, index, text, anchor), digest in batch:
+            insert_chunk(cur, book_id, chapter_id, index, text, anchor, known[digest])
+        conn.commit()
+        done = min(offset + 20, len(rows))
+        set_job(redis_client, job_id, "embedding", 55 + int(20 * done / len(rows)))
+    return True
+
+
+def process_message(msg_id: str, fields: dict, settings: Settings) -> bool:
+    """Runs the full 5-phase pipeline for one stream message (raises on
+    failure) and returns whether it published the book.
 
     No transaction stays open across slow work: metadata, chapters, and each
     embedding batch commit on their own, the Claude batches (up to 24 h) run
@@ -1209,14 +1335,14 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
             # spend embeddings on it.
             set_job(redis_client, job_id, "failed", 100, error=ARCHIVED_ERROR)
             LOG.info("book %s is archived; ingestion skipped", book_id)
-            return
+            return False
         if row[3] == "published":
             # Only a redelivery reaches a published book (the worker died
             # between the publish and the ack). Running it again would empty
             # the live book's chunks for the length of the run.
             set_job(redis_client, job_id, "published", 100)
             LOG.info("book %s is already published; redelivered job acknowledged", book_id)
-            return
+            return False
         # The catalog shows the book as processing until it publishes; a
         # failure for good hands it back to draft (see fail_job).
         cur.execute(
@@ -1299,7 +1425,7 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
             conn.rollback()
             set_job(redis_client, job_id, "failed", 100, error=ARCHIVED_ERROR)
             LOG.info("book %s was archived before embedding; ingestion stopped", book_id)
-            return
+            return False
 
         # Before any money is spent: a worker without its key fails for good.
         llm = make_llm()
@@ -1315,43 +1441,8 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
             raise PermanentJobError("EPUB yields no passages to embed")
 
         set_job(redis_client, job_id, "embedding", 55)
-        embedded =_digest([EMBEDDING_MODEL, [(c, i, text) for c, i, text, _ in pending]])
-        cur.execute("SELECT COUNT(*) FROM book_chunks WHERE book_id = %s", (book_id,))
-        stored = cur.fetchone()[0]
-        conn.commit()
-        if redis_client.hget(f"job:{job_id}", "embedded") == embedded and stored == len(pending):
-            # A resumed job whose chunks all committed: straight to the batches.
-            LOG.info("job %s: %d chunks already embedded", job_id, stored)
-            pending = []
-        else:
-            # A rerun replaces every chunk; the book is not published, so no
-            # reader sees it half embedded.
-            cur.execute("DELETE FROM book_chunks WHERE book_id = %s", (book_id,))
-            conn.commit()
-        for offset in range(0, len(pending), 20):
-            batch = pending[offset : offset + 20]
-            # No transaction is open while the model works.
-            vectors = embed_batch([text for _, _, text, _ in batch], settings, job_id)
-            for (chapter_id, index, text, anchor), vector in zip(batch, vectors):
-                literal = "[" + ",".join(repr(v) for v in vector) + "]"
-                cur.execute(
-                    """INSERT INTO book_chunks
-                       (id, book_id, chapter_id, chunk_index, chunk_text, cfi_range, embedding)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s::vector)""",
-                    (
-                        str(uuid.uuid4()),
-                        book_id,
-                        chapter_id,
-                        index,
-                        text,
-                        anchor,
-                        literal,
-                    ),
-                )
-            conn.commit()
-            done = min(offset + 20, len(pending))
-            set_job(redis_client, job_id, "embedding", 55 + int(20 * done / len(pending)))
-        write_job(redis_client, job_id, lambda pipe, key: pipe.hset(key, "embedded", embedded))
+        if not store_chunks(conn, cur, redis_client, settings, job_id, fields, pending):
+            return False
 
         # Archived while the model worked: the batches would be paid for nothing.
         cur.execute("SELECT status FROM books WHERE id = %s", (book_id,))
@@ -1360,7 +1451,7 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
         if current is not None and current[-1] == "archived":
             set_job(redis_client, job_id, "failed", 100, error=ARCHIVED_ERROR)
             LOG.info("book %s was archived before its summaries; ingestion stopped", book_id)
-            return
+            return False
         # The batches may run a day; Postgres may restart meanwhile, so the
         # publish below opens a connection of its own.
         cur.close()
@@ -1412,9 +1503,10 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
         if not published:
             set_job(redis_client, job_id, "failed", 100, error=ARCHIVED_ERROR)
             LOG.info("book %s was archived during ingestion; left archived", book_id)
-            return
+            return False
         set_job(redis_client, job_id, "published", 100)
         LOG.info("book %s published (%d words)", book_id, total_words)
+        return True
     finally:
         try:
             cur.close()
@@ -1704,7 +1796,7 @@ def handle_entry(redis_client, settings: Settings, consumer: str, msg_id: str, f
         return False
     try:
         with keep_claimed(redis_client, settings, consumer, msg_id):
-            process_message(msg_id, fields, settings)
+            published = process_message(msg_id, fields, settings)
     except WorkerShutdown:
         release_job(redis_client, job_id)
         LOG.info("shutdown: job %s released unacknowledged", job_id)
@@ -1727,7 +1819,7 @@ def handle_entry(redis_client, settings: Settings, consumer: str, msg_id: str, f
             )
         return False
     redis_client.xack(settings.stream, settings.group, msg_id)
-    return True
+    return published
 
 
 def fail_job(redis_client, settings: Settings, msg_id: str, fields: dict, reason: str) -> None:
@@ -1746,10 +1838,10 @@ def fail_job(redis_client, settings: Settings, msg_id: str, fields: dict, reason
 
 def return_to_draft(settings: Settings, book_id: str) -> None:
     """A book whose job failed for good is no longer processing, and the
-    chunks its run committed go with it, so neither the vector index nor the
-    curator's chunk count keeps them. Chapters stay (reading progress may
-    hold one); a replay rewrites them. Best effort: the dead letter already
-    holds the failure, and a replay moves it again."""
+    chunks its run committed go with it, so neither the vector index, the
+    curator's chunk count, nor the runner's queue keeps them. Chapters stay
+    (reading progress may hold one); a replay rewrites them. Best effort:
+    the dead letter already holds the failure, and a replay moves it again."""
     if not book_id:
         return
     try:
@@ -1762,6 +1854,7 @@ def return_to_draft(settings: Settings, book_id: str) -> None:
             )
             if cur.rowcount > 0:
                 cur.execute("DELETE FROM book_chunks WHERE book_id = %s", (book_id,))
+                cur.execute("DELETE FROM embedding_jobs WHERE book_id = %s", (book_id,))
             conn.commit()
         finally:
             conn.close()
@@ -1852,6 +1945,9 @@ def report_job_failure(job_id: str, exc: BaseException | None = None, message: s
 def main() -> None:
     if "--healthcheck" in sys.argv[1:]:
         sys.exit(0 if is_alive() else 1)
+    mode = Settings().embedding_mode
+    if mode not in EMBEDDING_MODES:
+        sys.exit(f"EMBEDDING_MODE must be one of {', '.join(EMBEDDING_MODES)}, not {mode!r}")
     init_error_tracking()
     if "--backfill-paragraphs" in sys.argv[1:]:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

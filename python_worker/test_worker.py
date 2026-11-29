@@ -6,6 +6,8 @@ No Redis, MinIO, Postgres, or network access required.
 
 import io
 import json
+import os
+import sys
 import unittest
 import urllib.error
 import urllib.parse
@@ -435,6 +437,16 @@ class FailureHandlingTest(unittest.TestCase):
         self.assertEqual(dead.call_args.args[4], "Embedding service unavailable (HTTP 503)")
         client.xack.assert_called_once()
 
+    def test_a_book_left_to_the_runner_is_acknowledged_but_not_published(self):
+        client = mock.MagicMock()
+        client.pipeline.return_value.execute.return_value = [1, True]
+        fields = {"job_id": "j", "book_id": "b", "storage_path": "p"}
+        with mock.patch.object(worker, "keep_claimed"), \
+             mock.patch.object(worker, "process_message", return_value=False):
+            published = worker.handle_entry(client, worker.Settings(), "c", "9-0", fields)
+        self.assertFalse(published)
+        client.xack.assert_called_once()
+
     def test_a_deleted_pending_entry_is_acknowledged_and_skipped(self):
         client = mock.MagicMock()
         client.xautoclaim.return_value = ["0-0", [("5-0", None)], []]
@@ -450,13 +462,16 @@ class FailureHandlingTest(unittest.TestCase):
         with mock.patch.object(worker, "make_db", return_value=conn), \
              mock.patch.object(worker, "dead_letter"):
             worker.fail_job(mock.MagicMock(), worker.Settings(), "1-0", {"job_id": "j", "book_id": "b"}, "why")
-        (update, update_params), (delete, delete_params) = [
+        (update, update_params), *deletes = [
             c.args for c in conn.cursor.return_value.execute.call_args_list
         ]
         self.assertIn("status = 'draft'", update)
         self.assertIn("status = 'processing'", update)
         self.assertEqual(update_params, ("b",))
-        self.assertEqual((delete, delete_params), ("DELETE FROM book_chunks WHERE book_id = %s", ("b",)))
+        self.assertEqual(deletes, [
+            ("DELETE FROM book_chunks WHERE book_id = %s", ("b",)),
+            ("DELETE FROM embedding_jobs WHERE book_id = %s", ("b",)),
+        ])
         conn.commit.assert_called_once()
 
     def test_a_book_no_longer_processing_keeps_its_chunks(self):
@@ -998,6 +1013,9 @@ class FakeCursor:
     def fetchone(self):
         return ("Title", "Author", "en", self.status)
 
+    def fetchall(self):
+        return []
+
     def close(self):
         pass
 
@@ -1202,6 +1220,29 @@ class DatabaseUrlTest(unittest.TestCase):
         dbapi.connect.assert_called_once_with(
             user="rotaria_app", password="p@ss/w", host="db", port=5432, database="rotaria"
         )
+
+
+class EmbeddingModeTest(unittest.TestCase):
+    def test_local_unless_set(self):
+        with mock.patch.dict(os.environ, {"EMBEDDING_MODE": ""}):
+            self.assertEqual(worker.Settings().embedding_mode, "local")
+            del os.environ["EMBEDDING_MODE"]
+            self.assertEqual(worker.Settings().embedding_mode, "local")
+
+    def test_a_job_asking_for_local_embeds_here_in_colab_mode(self):
+        colab = worker.Settings(embedding_mode="colab")
+        self.assertEqual(worker.embedding_mode({"embed": "local"}, colab), "local")
+        self.assertEqual(worker.embedding_mode({}, colab), "colab")
+        self.assertEqual(worker.embedding_mode({}, worker.Settings(embedding_mode="local")), "local")
+
+    def test_an_unknown_mode_stops_the_worker_with_its_reason(self):
+        with mock.patch.dict(os.environ, {"EMBEDDING_MODE": "gpu"}), \
+             mock.patch.object(sys, "argv", ["worker.py"]), \
+             mock.patch.object(worker, "run") as run:
+            with self.assertRaises(SystemExit) as stop:
+                worker.main()
+        run.assert_not_called()
+        self.assertIn("EMBEDDING_MODE must be one of local, colab", str(stop.exception))
 
 
 class FakeRedis:
@@ -1531,13 +1572,27 @@ class TokenFitTest(unittest.TestCase):
         self.assertEqual(json.loads(seen[0].data)["inputs"][0], "title: none | text: word 0")
 
 
+class TextDigestTest(unittest.TestCase):
+    # From psql, with the expression of migration 20261130000012_embedding_queue:
+    # encode(sha256(convert_to('<model>' || E'\n' || 'title: none | text: Pagi itu kabut turun.', 'UTF8')), 'hex')
+    POSTGRES = "8cd22d8ee69178532b5b4f7bec55623fee4545e070d1f316a4b947e87e16b32a"
+
+    def test_the_worker_and_postgres_agree_on_a_passage_digest(self):
+        self.assertEqual(worker.text_digest("Pagi itu kabut turun."), self.POSTGRES)
+
+    def test_the_digest_changes_with_the_model(self):
+        with mock.patch.object(worker, "EMBEDDING_MODEL", "another-model"):
+            self.assertNotEqual(worker.text_digest("Pagi itu kabut turun."), self.POSTGRES)
+
+
 class RecordingDb:
     """A connection and cursor in one that logs statements and commits in
     order, so a test can see which work ran inside which transaction."""
 
-    def __init__(self, status="draft", chunks=0):
+    def __init__(self, status="draft", rows=()):
         self.status = status
-        self.chunks = chunks
+        # Stored chunks: (chapter id, index, digest, has a vector).
+        self.rows = [list(row) for row in rows]
         self.events: list[tuple] = []
         self.rowcount = 1
         self.chapters = 0
@@ -1553,9 +1608,19 @@ class RecordingDb:
         if last.startswith("INSERT INTO chapters"):
             self.chapters += 1
             return (f"chapter-{self.chapters}",)
-        if last.startswith("SELECT COUNT(*) FROM book_chunks"):
-            return (self.chunks,)
         return ("Title", "Author", "en", self.status)
+
+    def fetchall(self):
+        last = self.events[-1][1]
+        if last.startswith("SELECT chapter_id::text"):
+            return self.rows
+        if last.startswith("SELECT DISTINCT ON (text_digest)"):
+            return [[digest, "[0.5]"] for _, _, digest, has_vector in self.rows if has_vector]
+        return []
+
+    def chunk_rows(self) -> list[tuple]:
+        """The chunks this run committed, as a later run would read them."""
+        return [(p[2], p[3], p[6], p[7] is not None) for _, _, p in self.committed("INSERT INTO book_chunks")]
 
     def commit(self):
         self.events.append(("commit",))
@@ -1662,7 +1727,7 @@ class IngestionTransactionTest(unittest.TestCase):
         self.assertEqual(first.uncommitted(), [], "nothing was left half written")
         self.assertEqual(len(embedded), 2)
 
-        second = RecordingDb(status="processing", chunks=2)
+        second = RecordingDb(status="processing", rows=first.chunk_rows())
         self.run_job(second, batches, redis_client, embed)
         self.assertEqual(len(embedded), 2, "the committed chunks were not embedded again")
         self.assertEqual(second.committed("DELETE FROM book_chunks"), [], "nor deleted")
@@ -1672,17 +1737,19 @@ class IngestionTransactionTest(unittest.TestCase):
         self.assertTrue(all("ON CONFLICT ON CONSTRAINT uq_tldr_cache DO UPDATE" in e[1] for e in upserts))
         self.assertTrue(any("status = 'published'" in e[1] for e in second.committed("UPDATE books")))
 
-    def test_a_resume_with_chunks_missing_embeds_the_book_again(self):
+    def test_a_resume_with_chunks_missing_embeds_only_those(self):
         redis_client = FakeRedis()
         calls = []
         embed = lambda texts, *_: calls.append(len(texts)) or [[0.5] * 768] * len(texts)  # noqa: E731
         batches = FakeBatches(card_or_recap, retrieve_error=worker.WorkerShutdown("x"))
+        first = RecordingDb()
         with self.assertRaises(worker.WorkerShutdown):
-            self.run_job(RecordingDb(), batches, redis_client, embed)
-        second = RecordingDb(status="processing", chunks=1)
+            self.run_job(first, batches, redis_client, embed)
+        second = RecordingDb(status="processing", rows=first.chunk_rows()[:1])
         self.run_job(second, batches, redis_client, embed)
-        self.assertEqual(sum(calls), 4, "both runs embedded both chunks")
+        self.assertEqual(calls, [2, 1], "the stored vector was carried over by its digest")
         self.assertEqual(len(second.committed("DELETE FROM book_chunks")), 1)
+        self.assertEqual([row[3] for row in second.chunk_rows()], [True, True])
 
     def test_a_failed_batch_leaves_a_consistent_unpublished_book(self):
         def errored(custom_id, params):

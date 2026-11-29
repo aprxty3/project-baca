@@ -84,7 +84,7 @@ pub async fn search_quotes_by_embedding(
             (1.0 - (c.embedding <=> $1::vector))::float8 AS cosine_similarity
         FROM book_chunks c
         JOIN chapters ch ON ch.id = c.chapter_id
-        WHERE c.book_id = $2
+        WHERE c.book_id = $2 AND c.embedding IS NOT NULL
         ORDER BY c.embedding <=> $1::vector
         LIMIT $3
     "#;

@@ -38,6 +38,7 @@ fn app_on(db: DatabaseConnection, redis_url: &str) -> axum::Router {
         embedding,
         storage: None,
         argon2: infra::Argon2Gate::new(2),
+        embedding_canaries: Arc::default(),
     }))
 }
 
@@ -519,6 +520,7 @@ async fn test_wedged_object_store_fails_cover_within_operation_timeout() {
         embedding,
         storage: Some(Arc::new(storage)),
         argon2: infra::Argon2Gate::new(2),
+        embedding_canaries: Arc::default(),
     }));
 
     let started = Instant::now();

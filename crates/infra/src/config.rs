@@ -228,6 +228,9 @@ pub struct AiConfig {
     /// Embedding-backed requests allowed per day across every reader; past
     /// it they answer 429. Zero turns the ceiling off (development only).
     pub daily_budget: u32,
+    /// SHA-256 of the embedding runner's token; the token itself never
+    /// reaches the server. `None` turns the internal embedding routes off.
+    pub runner_token_sha256: Option<[u8; 32]>,
 }
 
 impl Default for AiConfig {
@@ -237,8 +240,36 @@ impl Default for AiConfig {
             url: "http://127.0.0.1:8090".to_string(),
             dimension: 768,
             daily_budget: 0,
+            runner_token_sha256: None,
         }
     }
+}
+
+/// SHA-256 of the empty string: `printf '' | sha256sum`, an unset token.
+const EMPTY_TOKEN_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/// `EMBED_RUNNER_TOKEN_SHA256`: unset or blank is `None`; anything but 64
+/// hex characters, or the hash of an empty token, stops the boot.
+fn runner_token_sha256(value: Option<&str>) -> Result<Option<[u8; 32]>, AppError> {
+    let Some(hex) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let invalid = || {
+        AppError::ValidationError("EMBED_RUNNER_TOKEN_SHA256 must be 64 hex characters".to_string())
+    };
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(invalid());
+    }
+    if hex.eq_ignore_ascii_case(EMPTY_TOKEN_SHA256) {
+        return Err(AppError::ValidationError(
+            "EMBED_RUNNER_TOKEN_SHA256 is the hash of an empty token".to_string(),
+        ));
+    }
+    let mut hash = [0u8; 32];
+    for (i, byte) in hash.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|_| invalid())?;
+    }
+    Ok(Some(hash))
 }
 
 /// Master application configuration aggregating all modular sub-configurations
@@ -453,6 +484,9 @@ impl AppConfig {
             url: ai_url,
             dimension: ai_dimension,
             daily_budget: ai_daily_budget,
+            runner_token_sha256: runner_token_sha256(
+                env::var("EMBED_RUNNER_TOKEN_SHA256").ok().as_deref(),
+            )?,
         };
 
         let config = Self {
@@ -759,6 +793,24 @@ mod tests {
         let mut config = production();
         config.ai.daily_budget = 0;
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn runner_token_hash_is_64_hex_characters_or_nothing() {
+        assert_eq!(runner_token_sha256(None).unwrap(), None);
+        assert_eq!(runner_token_sha256(Some("  ")).unwrap(), None, "blank");
+        let hex = "00ff".repeat(16);
+        let hash = runner_token_sha256(Some(&hex)).unwrap().expect("valid");
+        assert_eq!((hash[0], hash[1], hash[31]), (0x00, 0xff, 0xff));
+        for bad in [
+            "0".repeat(63),
+            format!("{}g", "0".repeat(63)),
+            "0".repeat(65),
+            EMPTY_TOKEN_SHA256.to_uppercase(),
+        ] {
+            let err = runner_token_sha256(Some(&bad)).unwrap_err().to_string();
+            assert!(err.contains("EMBED_RUNNER_TOKEN_SHA256"), "{bad}: {err}");
+        }
     }
 
     #[test]

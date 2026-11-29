@@ -234,6 +234,179 @@ class ArchiveMidIngestionLiveTest(unittest.TestCase):
             client.delete(f"job:{job_id}")
 
 
+class IngestionProbe:
+    """One probe book and its jobs on a probe stream, run through
+    `worker.run` with storage, the tokenizer, and Claude stood in. The
+    chapter text is unique per probe, so no other book shares its digests."""
+
+    def __init__(self, settings: worker.Settings):
+        self.settings = settings
+        self.client = redis.Redis.from_url(settings.redis_url, decode_responses=True)
+        worker.ensure_group(self.client, settings)
+        tag = uuid.uuid4().hex
+        self.chapters = [("One", f"Kabut {tag} turun di pelabuhan."), ("Two", f"Kapal {tag} berlabuh pagi.")]
+        self.book_id = str(uuid.uuid4())
+        self.jobs: list[str] = []
+        self.conn = worker.make_db(settings)
+        self.cur = self.conn.cursor()
+        self.cur.execute(
+            """INSERT INTO books (id, title, author, language, primary_theme, description,
+                                  cover_url, epub_storage_path, source_name, status)
+               VALUES (%s, 'Probe', 'Probe', 'id', 'Probe', 'probe', '', 'p', 'probe', 'draft')""",
+            (self.book_id,),
+        )
+        self.conn.commit()
+
+    def query(self, sql: str, *params) -> list:
+        self.cur.execute(sql, params or (self.book_id,))
+        rows = self.cur.fetchall()
+        self.conn.commit()
+        return [list(row) for row in rows]
+
+    def run_job(self, embed=None, **fields) -> str:
+        """Queues one job for the book and lets the worker take it."""
+        job_id = f"ingest-probe-{uuid.uuid4()}"
+        self.jobs.append(job_id)
+        self.client.xadd(
+            self.settings.stream,
+            {"book_id": self.book_id, "storage_path": "p", "job_id": job_id, **fields},
+        )
+        minio = mock.Mock()
+        minio.get_object.return_value = io.BytesIO(make_epub(self.chapters))
+        minio.get_object.return_value.release_conn = lambda: None
+        vector = [1.0] + [0.0] * (self.settings.embedding_dim - 1)
+        embed = embed or mock.Mock(side_effect=lambda texts, *_: [vector] * len(texts))
+        with mock.patch.object(worker, "make_minio", return_value=minio), \
+             mock.patch.object(worker, "count_tokens", side_effect=lambda texts, *_: [10] * len(texts)), \
+             mock.patch.object(worker, "embed_batch", embed), \
+             mock.patch.object(worker, "make_llm"), \
+             mock.patch.object(worker, "summarize_chapters", side_effect=lambda *a: ([{}] * len(a[3]), {})):
+            worker.run(once=True, settings=self.settings)
+        return job_id
+
+    def close(self) -> None:
+        self.cur.execute("DELETE FROM books WHERE id = %s", (self.book_id,))
+        self.conn.commit()
+        self.conn.close()
+        self.client.delete(
+            self.settings.stream, self.settings.dlq_stream, *[f"job:{j}" for j in self.jobs]
+        )
+
+
+@unittest.skipUnless(services_up() and database_up(), "live Redis and Postgres required")
+class ColabModeLiveTest(unittest.TestCase):
+    """EMBEDDING_MODE=colab: the worker stores the passages without vectors,
+    queues the book for the runner, and lets the job go."""
+
+    def setUp(self):
+        self.probe = IngestionProbe(probe_settings(embedding_mode="colab"))
+
+    def tearDown(self):
+        self.probe.close()
+
+    def test_colab_mode_leaves_the_vectors_to_the_runner(self):
+        embed = mock.Mock()
+        job_id = self.probe.run_job(embed)
+
+        embed.assert_not_called()
+        self.assertEqual(self.probe.query("SELECT status FROM books WHERE id = %s"), [["processing"]])
+        chunks = self.probe.query(
+            "SELECT chunk_text, text_digest, embedding IS NULL FROM book_chunks WHERE book_id = %s"
+        )
+        self.assertEqual(len(chunks), 2)
+        for text, digest, waiting in chunks:
+            self.assertEqual(digest, worker.text_digest(text))
+            self.assertTrue(waiting, "no vector until the runner brings it")
+        self.assertEqual(
+            self.probe.query("SELECT state, total_chunks, job_id, model FROM embedding_jobs WHERE book_id = %s"),
+            [["pending", 2, job_id, worker.EMBEDDING_MODEL]],
+        )
+        self.assertEqual(self.probe.client.hget(f"job:{job_id}", "status"), "awaiting_embedding")
+        pending = self.probe.client.xpending(self.probe.settings.stream, self.probe.settings.group)
+        self.assertEqual(pending["pending"], 0, "the entry is acknowledged; no worker waits on it")
+
+    def test_a_job_before_the_vectors_keeps_the_chunks_and_queues_the_book_again(self):
+        self.probe.run_job()
+        ids = self.probe.query("SELECT id::text FROM book_chunks WHERE book_id = %s ORDER BY id")
+        second = self.probe.run_job()
+        self.assertEqual(self.probe.query("SELECT id::text FROM book_chunks WHERE book_id = %s ORDER BY id"), ids)
+        self.assertEqual(
+            self.probe.query("SELECT state, job_id FROM embedding_jobs WHERE book_id = %s"), [["pending", second]]
+        )
+
+    def test_the_book_publishes_once_every_vector_has_arrived(self):
+        self.probe.run_job()
+        # What the runner's import leaves behind.
+        self.probe.query(
+            "UPDATE book_chunks SET embedding = array_fill(0.036, ARRAY[768])::vector WHERE book_id = %s RETURNING id"
+        )
+        embed = mock.Mock()
+        with self.assertLogs("ingestion", "INFO") as logs:
+            job_id = self.probe.run_job(embed)
+
+        embed.assert_not_called()
+        self.assertTrue(any("2 chunks already embedded" in line for line in logs.output), logs.output)
+        self.assertEqual(self.probe.query("SELECT status FROM books WHERE id = %s"), [["published"]])
+        self.assertEqual(self.probe.client.hget(f"job:{job_id}", "status"), "published")
+
+
+@unittest.skipUnless(services_up() and database_up(), "live Redis and Postgres required")
+class DigestDedupLiveTest(unittest.TestCase):
+    """A text with a vector anywhere is not sent to the model again: not for
+    another book with the same text, not on a replay of the same book."""
+
+    def setUp(self):
+        settings = probe_settings()
+        self.first, self.second = IngestionProbe(settings), IngestionProbe(settings)
+        self.second.chapters = self.first.chapters
+        self.embedded: list[str] = []
+
+    def tearDown(self):
+        self.first.close()
+        self.second.close()
+
+    def model_service(self, url, payload, *_args, **_kwargs):
+        self.assertTrue(url.endswith("/embed"), url)
+        self.embedded.extend(payload["inputs"])
+        return [[1.0] + [0.0] * 767]
+
+    def ingest(self, probe: IngestionProbe) -> None:
+        with mock.patch.object(worker, "_post_json", self.model_service):
+            probe.run_job(embed=worker.embed_batch)
+        self.assertEqual(probe.query("SELECT status FROM books WHERE id = %s"), [["published"]])
+
+    def test_a_stored_vector_is_reused_by_its_digest(self):
+        self.ingest(self.first)
+        self.assertEqual(len(self.embedded), 2, "the first book embeds both passages")
+
+        with self.assertLogs("ingestion", "INFO") as logs:
+            self.ingest(self.second)
+        self.assertEqual(len(self.embedded), 2, "the same text in another book costs nothing")
+        self.assertTrue(any("0 passages to embed" in line for line in logs.output), logs.output)
+        self.assertEqual(
+            self.second.query("SELECT count(*) FROM book_chunks WHERE book_id = %s AND embedding IS NOT NULL"),
+            [[2]],
+        )
+
+        self.first.query("UPDATE books SET status = 'processing' WHERE id = %s RETURNING id")
+        self.ingest(self.first)
+        self.assertEqual(len(self.embedded), 2, "a replay costs nothing either")
+
+    def test_a_vector_without_a_digest_is_never_reused(self):
+        forget = "UPDATE book_chunks SET text_digest = NULL WHERE book_id = %s RETURNING id"
+        self.ingest(self.first)
+        # What a chunk stored before digests existed looks like: another model's vector.
+        self.first.query(forget)
+
+        self.first.query("UPDATE books SET status = 'processing' WHERE id = %s RETURNING id")
+        self.ingest(self.first)
+        self.assertEqual(len(self.embedded), 4, "a replay of the same book embeds again")
+
+        self.first.query(forget)
+        self.ingest(self.second)
+        self.assertEqual(len(self.embedded), 6, "another book with the same text embeds again")
+
+
 @unittest.skipUnless(services_up(), "live Redis required")
 class JobTtlLiveTest(unittest.TestCase):
     def test_every_job_hash_the_worker_writes_expires(self):

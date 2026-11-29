@@ -217,6 +217,8 @@ services:
       EMBEDDING_PROVIDER: tei
       EMBEDDING_URL: http://embedder:80
       EMBEDDING_DIMENSION: 768
+      # Empty keeps the embedding runner's internal routes off (404).
+      EMBED_RUNNER_TOKEN_SHA256: ${EMBED_RUNNER_TOKEN_SHA256:-}
 
   worker:
     image: ${ROTARIA_WORKER_IMAGE:-ghcr.io/aprxty3/project-baca/worker:${ROTARIA_VERSION:?set ROTARIA_VERSION}}
@@ -253,6 +255,7 @@ services:
       S3_BUCKET_EPUBS: ${S3_BUCKET_EPUBS:-baca-epubs}
       S3_BUCKET_COVERS: ${S3_BUCKET_COVERS:-baca-covers}
       EMBEDDING_URL: http://embedder:80
+      EMBEDDING_MODE: ${EMBEDDING_MODE:-local}
       # Cards and recaps at ingestion; the server never calls Claude.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set the Anthropic API key}
       APP_ENV: production

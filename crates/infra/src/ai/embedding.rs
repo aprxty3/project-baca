@@ -157,10 +157,12 @@ impl EmbeddingProvider for TeiEmbeddingProvider {
     }
 }
 
-/// Deterministic mock embedding provider for tests and CI.
-/// Returns a one-hot unit vector (index 0 = 1.0, rest 0.0) without outbound
-/// network calls, so seeded test chunks with known embeddings produce stable,
+/// Deterministic mock embedding provider for tests and CI, without outbound
+/// network calls. A query is a one-hot unit vector (index 0 = 1.0, rest
+/// 0.0), so seeded test chunks with known embeddings produce stable,
 /// rank-meaningful cosine similarities (exact match = 1.0, orthogonal = 0.0).
+/// A passage's vector depends on its text, so a test can tell two passages
+/// apart.
 pub struct MockEmbeddingProvider {
     dimension: usize,
 }
@@ -180,6 +182,20 @@ impl MockEmbeddingProvider {
         }
         v
     }
+
+    /// The bits of the text's SHA-256 as signs of `±1/√dimension`: a unit
+    /// vector whose cosine with another text's is near 0, never near 1.
+    fn passage(&self, text: &str) -> Vec<f32> {
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::digest(text.as_bytes());
+        let value = 1.0 / (self.dimension as f32).sqrt();
+        (0..self.dimension)
+            .map(|i| match hash[i / 8 % 32] >> (i % 8) & 1 {
+                1 => value,
+                _ => -value,
+            })
+            .collect()
+    }
 }
 
 #[async_trait]
@@ -189,7 +205,7 @@ impl EmbeddingProvider for MockEmbeddingProvider {
     }
 
     async fn embed_passages(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AppError> {
-        Ok((0..texts.len()).map(|_| self.one_hot()).collect())
+        Ok(texts.iter().map(|text| self.passage(text)).collect())
     }
 
     fn dimension(&self) -> usize {
@@ -225,6 +241,7 @@ mod tests {
             url,
             dimension: 4,
             daily_budget: 0,
+            runner_token_sha256: None,
         }
     }
 
@@ -369,17 +386,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mock_provider_is_one_hot() {
+    async fn mock_queries_are_one_hot_and_passages_differ_by_text() {
         let provider = MockEmbeddingProvider::new(768);
         let vec = provider.embed_query("test query").await.expect("mock");
         assert_eq!(vec.len(), 768);
         assert_eq!(vec[0], 1.0);
         assert!(vec[1..].iter().all(|&x| x == 0.0));
         let batch = provider
-            .embed_passages(&["a".into(), "b".into()])
+            .embed_passages(&["a".into(), "b".into(), "a".into()])
             .await
             .expect("mock");
-        assert_eq!(batch.len(), 2);
+        assert_eq!(batch.len(), 3);
+        let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(p, q)| p * q).sum::<f32>();
+        assert!(
+            (dot(&batch[0], &batch[0]) - 1.0).abs() < 1e-4,
+            "unit length"
+        );
+        assert_eq!(batch[0], batch[2], "same text, same vector");
+        assert!(
+            dot(&batch[0], &batch[1]).abs() < 0.5,
+            "other text, far apart"
+        );
     }
 
     #[test]

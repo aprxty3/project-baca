@@ -30,6 +30,16 @@ pub fn unique_ip(prefix: &str) -> String {
     format!("{prefix}.{}.{}", (n % 250) as u8, ((n >> 8) % 250) as u8)
 }
 
+/// A `book_chunks.text_digest` value: 64 lowercase hex characters.
+#[allow(dead_code)]
+pub fn text_digest(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 pub struct TestHarness {
     pub app: Router,
     #[allow(dead_code)]
@@ -98,6 +108,7 @@ impl TestHarness {
             embedding,
             storage,
             argon2: infra::Argon2Gate::new(config.server.argon2_max_concurrency),
+            embedding_canaries: Arc::default(),
         });
 
         let app = create_app(state.clone());

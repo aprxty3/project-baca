@@ -1,10 +1,11 @@
-//! SeaORM Entity definitions for all 13 PostgreSQL tables in Project Baca.
+//! SeaORM Entity definitions for the PostgreSQL tables of Project Baca.
 
 pub mod badges;
 pub mod book_chunks;
 pub mod book_tags;
 pub mod books;
 pub mod chapters;
+pub mod embedding_jobs;
 pub mod reading_activity_logs;
 pub mod saved_quotes;
 pub mod tags;
@@ -20,6 +21,7 @@ pub use book_chunks::Entity as BookChunks;
 pub use book_tags::Entity as BookTags;
 pub use books::Entity as Books;
 pub use chapters::Entity as Chapters;
+pub use embedding_jobs::Entity as EmbeddingJobs;
 pub use reading_activity_logs::Entity as ReadingActivityLogs;
 pub use saved_quotes::Entity as SavedQuotes;
 pub use tags::Entity as Tags;

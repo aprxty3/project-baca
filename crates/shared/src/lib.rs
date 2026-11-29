@@ -87,6 +87,15 @@ pub mod error_code {
         DATABASE_ERROR,
         INTERNAL_ERROR,
     ];
+
+    /// An embedding import whose canary vectors drifted from the server's
+    /// own. Only the internal runner routes send it, so no client copy.
+    pub const CANARY_MISMATCH: &str = "CANARY_MISMATCH";
+
+    /// An embedding import whose vector for one passage, picked at random,
+    /// is not the server's own vector of that passage's text. Runner routes
+    /// only, like [`CANARY_MISMATCH`].
+    pub const SPOT_CHECK_MISMATCH: &str = "SPOT_CHECK_MISMATCH";
 }
 
 /// Common application errors
@@ -935,6 +944,165 @@ pub struct DropOffPointDto {
     pub drop_off_pct: f32,
 }
 
+// Embedding runner DTOs (internal routes, outside the OpenAPI document)
+
+/// Work the runner could take now; its watcher reads this every tick.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingPendingDto {
+    pub pending_books: i64,
+    pub oldest_minutes: i64,
+}
+
+/// A runner name: 1-64 characters of `[a-z0-9-]`.
+pub fn validate_runner_name(name: &str) -> Result<(), validator::ValidationError> {
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if name.is_empty() || name.len() > 64 || !name.chars().all(allowed) {
+        let mut err = validator::ValidationError::new("runner_name");
+        err.message = Some("runner is 1-64 characters of a-z, 0-9, and -".into());
+        return Err(err);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct EmbeddingLeaseRequest {
+    #[validate(custom(function = "validate_runner_name"))]
+    pub runner: String,
+    /// At most 200, so the import of a whole slice fits its 4 MB body.
+    #[validate(range(min = 1, max = 200, message = "max_chunks is between 1 and 200"))]
+    pub max_chunks: u64,
+}
+
+/// One distinct passage to embed: its digest and the text without prefix.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingPassageDto {
+    pub digest: String,
+    pub text: String,
+}
+
+/// A passage the server embeds itself, to compare with the runner's vector.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingCanaryDto {
+    pub text: String,
+}
+
+/// A leased slice: embed `prefix + text` of each passage and each canary
+/// with `model`, and send the canary vectors back in this order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingLeaseDto {
+    pub lease_id: Uuid,
+    pub book_id: Uuid,
+    pub model: String,
+    pub prefix: String,
+    pub leased_until: DateTime<Utc>,
+    pub chunks: Vec<EmbeddingPassageDto>,
+    pub canaries: Vec<EmbeddingCanaryDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct EmbeddingHeartbeatRequest {
+    /// The runner's own count of passages embedded so far.
+    #[validate(range(min = 0, message = "done is not negative"))]
+    pub done: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingLeaseExtendedDto {
+    pub leased_until: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Validate)]
+pub struct EmbeddingReleaseRequest {
+    /// Why the slice failed; absent when it went well.
+    #[validate(length(max = 500, message = "error is at most 500 characters"))]
+    pub error: Option<String>,
+}
+
+/// Width of `book_chunks.embedding`.
+pub const PASSAGE_VECTOR_DIMENSION: usize = 768;
+
+fn refusal(code: &'static str, message: &'static str) -> validator::ValidationError {
+    let mut err = validator::ValidationError::new(code);
+    err.message = Some(message.into());
+    err
+}
+
+/// A passage digest as the worker writes it: 64 lowercase hex characters.
+pub fn validate_passage_digest(digest: &str) -> Result<(), validator::ValidationError> {
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    if digest.len() != 64 || !digest.bytes().all(hex) {
+        return Err(refusal("digest", "digest is 64 lowercase hex characters"));
+    }
+    Ok(())
+}
+
+/// A normalized passage vector: the width of the column, every value
+/// finite, an L2 norm within 0.01 of 1.
+pub fn validate_passage_vector(vector: &[f32]) -> Result<(), validator::ValidationError> {
+    if vector.len() != PASSAGE_VECTOR_DIMENSION {
+        return Err(refusal("dimension", "a vector has 768 values"));
+    }
+    if !vector.iter().all(|v| v.is_finite()) {
+        return Err(refusal("finite", "every value of a vector is finite"));
+    }
+    let norm = vector
+        .iter()
+        .map(|v| f64::from(*v) * f64::from(*v))
+        .sum::<f64>()
+        .sqrt();
+    if (norm - 1.0).abs() > 0.01 {
+        return Err(refusal("norm", "a vector is normalized to length 1"));
+    }
+    Ok(())
+}
+
+pub fn validate_canary_vectors(canaries: &[Vec<f32>]) -> Result<(), validator::ValidationError> {
+    canaries
+        .iter()
+        .try_for_each(|vector| validate_passage_vector(vector))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct EmbeddingVectorDto {
+    #[validate(custom(function = "validate_passage_digest"))]
+    pub digest: String,
+    #[validate(custom(function = "validate_passage_vector"))]
+    pub embedding: Vec<f32>,
+}
+
+/// Vectors of one book's passages, with the canaries embedded the same way.
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct EmbeddingImportRequest {
+    #[validate(length(min = 1, max = 300, message = "model is 1-300 characters"))]
+    pub model: String,
+    /// At most 200: in Python's float repr they are about 3.4 MB of JSON,
+    /// inside the 4 MB body limit.
+    #[validate(
+        length(min = 1, max = 200, message = "an import carries 1 to 200 vectors"),
+        nested
+    )]
+    pub vectors: Vec<EmbeddingVectorDto>,
+    #[validate(custom(function = "validate_canary_vectors"))]
+    pub canaries: Vec<Vec<f32>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingImportDto {
+    pub updated: u64,
+    pub already: u64,
+    /// Digests the book does not have; nothing was written for them.
+    pub unknown: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingReleaseDto {
+    /// Every passage of the book has its vector, and the job that finishes
+    /// its ingestion is queued.
+    pub complete: bool,
+    pub remaining: i64,
+    pub attempts: i32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1026,5 +1194,40 @@ mod tests {
         assert!(list.len() > 2000);
         assert!(list.windows(2).all(|w| w[0] < w[1]));
         assert!(list.iter().all(|p| p.len() >= 8 && *p == p.to_lowercase()));
+    }
+
+    #[test]
+    fn an_imported_vector_is_a_unit_vector_of_the_column_width() {
+        let mut unit = vec![0.0f32; PASSAGE_VECTOR_DIMENSION];
+        unit[3] = 1.0;
+        assert!(validate_passage_vector(&unit).is_ok());
+        unit[3] = 1.009;
+        assert!(validate_passage_vector(&unit).is_ok(), "within 0.01");
+        let refused = |v: &[f32]| validate_passage_vector(v).unwrap_err().code;
+        unit[3] = 2.0;
+        assert_eq!(refused(&unit), "norm");
+        unit[3] = f32::INFINITY;
+        assert_eq!(refused(&unit), "finite");
+        assert_eq!(refused(&unit[..767]), "dimension");
+    }
+
+    #[test]
+    fn a_digest_is_lowercase_hex_of_sha256_length() {
+        assert!(validate_passage_digest(&"0a".repeat(32)).is_ok());
+        for bad in [
+            "0A".repeat(32),
+            "0a".repeat(31),
+            format!("{}g", "0".repeat(63)),
+        ] {
+            assert!(validate_passage_digest(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_runner_name_is_short_lowercase_and_dashed() {
+        assert!(validate_runner_name("vps-1").is_ok());
+        for bad in ["", "VPS", "vps_1", &"a".repeat(65)] {
+            assert!(validate_runner_name(bad).is_err(), "{bad}");
+        }
     }
 }
