@@ -9,7 +9,8 @@ use redis::AsyncCommands;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use server::{AppState, create_app};
 use shared::{SignupRequest, VerifyOtpRequest};
-use std::sync::{Arc, Mutex};
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{JoinHandle, JoinSet};
 use tower::ServiceExt;
@@ -507,21 +508,31 @@ pub async fn silent_listener() -> (u16, JoinHandle<()>) {
 }
 
 /// Log lines the app emits on this thread while the capture lives, in the
-/// JSON shape production writes, at every level. `#[tokio::test]` runs the
-/// app on the test's own thread, so a thread-scoped subscriber sees this
-/// test and none running beside it.
+/// JSON shape production writes, at every level. One global subscriber per
+/// test binary hands each event to the capture open on the emitting thread;
+/// `#[tokio::test]` runs the app on the test's own thread, so a capture sees
+/// its test and none running beside it. A per-test `set_default` is not
+/// enough: a callsite first reached on a thread without a subscriber is
+/// cached as disabled for every thread, and the capture misses its events.
 #[allow(dead_code)]
 pub struct LogCapture {
     buffer: Arc<Mutex<Vec<u8>>>,
-    _guard: tracing::subscriber::DefaultGuard,
 }
 
-#[derive(Clone)]
-struct SharedBuffer(Arc<Mutex<Vec<u8>>>);
+thread_local! {
+    static CAPTURE: RefCell<Option<Arc<Mutex<Vec<u8>>>>> = const { RefCell::new(None) };
+}
 
-impl std::io::Write for SharedBuffer {
+struct ThreadBuffer;
+
+impl std::io::Write for ThreadBuffer {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        // `try_with`: events can still fire while the thread's locals are torn down.
+        let _ = CAPTURE.try_with(|capture| {
+            if let Some(buffer) = capture.borrow().as_ref() {
+                buffer.lock().unwrap().extend_from_slice(bytes);
+            }
+        });
         Ok(bytes.len())
     }
 
@@ -533,19 +544,21 @@ impl std::io::Write for SharedBuffer {
 #[allow(dead_code)]
 impl LogCapture {
     pub fn start() -> Self {
+        static INSTALLED: OnceLock<()> = OnceLock::new();
+        INSTALLED.get_or_init(|| {
+            // No timestamps: a microsecond field could spell a six-digit code.
+            let subscriber = tracing_subscriber::fmt()
+                .json()
+                .without_time()
+                .with_max_level(tracing::Level::TRACE)
+                .with_writer(|| ThreadBuffer)
+                .finish();
+            tracing::subscriber::set_global_default(subscriber)
+                .expect("no other global subscriber in a test binary");
+        });
         let buffer = Arc::new(Mutex::new(Vec::new()));
-        let writer = SharedBuffer(buffer.clone());
-        // No timestamps: a microsecond field could spell a six-digit code.
-        let subscriber = tracing_subscriber::fmt()
-            .json()
-            .without_time()
-            .with_max_level(tracing::Level::TRACE)
-            .with_writer(move || writer.clone())
-            .finish();
-        Self {
-            buffer,
-            _guard: tracing::subscriber::set_default(subscriber),
-        }
+        CAPTURE.with(|capture| *capture.borrow_mut() = Some(buffer.clone()));
+        Self { buffer }
     }
 
     pub fn text(&self) -> String {
@@ -566,5 +579,11 @@ impl LogCapture {
         let mut found = self.events(name);
         assert_eq!(found.len(), 1, "{name} logged {} times", found.len());
         found.remove(0)
+    }
+}
+
+impl Drop for LogCapture {
+    fn drop(&mut self) {
+        CAPTURE.with(|capture| capture.borrow_mut().take());
     }
 }
