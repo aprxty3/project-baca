@@ -106,6 +106,7 @@ test-edge-ip:
 # The request check of scripts/deploy.sh, the only input the deploy key sends.
 test-deploy:
 	@./scripts/test_deploy.sh
+	@cd scripts && python3 -m unittest test_prod_smoke
 
 # Test suites
 test: test-all

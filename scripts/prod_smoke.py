@@ -55,6 +55,11 @@ def fetch(url: str, headers: dict[str, str] | None = None, data: bytes | None = 
         return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
 
 
+def server_banner_ok(headers: dict[str, str]) -> bool:
+    """No `server` header, or Cloudflare's own; any other value is an origin banner."""
+    return headers.get("server", "cloudflare") == "cloudflare"
+
+
 def http_checks(base: str) -> None:
     status, headers, body = fetch(f"{base}/")
     check("shell answers 200", status == 200, str(status))
@@ -72,7 +77,7 @@ def http_checks(base: str) -> None:
     ):
         check(f"shell {name}: {want}", headers.get(name) == want, str(headers.get(name)))
     check("shell permissions-policy", "camera=()" in headers.get("permissions-policy", ""))
-    check("shell has no server banner", "server" not in headers, str(headers.get("server")))
+    check("shell has no origin server banner", server_banner_ok(headers), str(headers.get("server")))
 
     wasm = WASM.search(body.decode("utf-8", "replace"))
     check("shell names the hashed wasm", wasm is not None)
