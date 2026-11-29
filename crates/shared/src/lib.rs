@@ -935,6 +935,79 @@ pub struct DropOffPointDto {
     pub drop_off_pct: f32,
 }
 
+// Embedding runner DTOs (internal routes, outside the OpenAPI document)
+
+/// Work the runner could take now; its watcher reads this every tick.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingPendingDto {
+    pub pending_books: i64,
+    pub oldest_minutes: i64,
+}
+
+/// A runner name: 1-64 characters of `[a-z0-9-]`.
+pub fn validate_runner_name(name: &str) -> Result<(), validator::ValidationError> {
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    if name.is_empty() || name.len() > 64 || !name.chars().all(allowed) {
+        let mut err = validator::ValidationError::new("runner_name");
+        err.message = Some("runner is 1-64 characters of a-z, 0-9, and -".into());
+        return Err(err);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct EmbeddingLeaseRequest {
+    #[validate(custom(function = "validate_runner_name"))]
+    pub runner: String,
+    #[validate(range(min = 1, max = 512, message = "max_chunks is between 1 and 512"))]
+    pub max_chunks: u64,
+}
+
+/// One distinct passage to embed: its digest and the text without prefix.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingPassageDto {
+    pub digest: String,
+    pub text: String,
+}
+
+/// A leased slice: embed `prefix + text` of each passage with `model`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingLeaseDto {
+    pub lease_id: Uuid,
+    pub book_id: Uuid,
+    pub model: String,
+    pub prefix: String,
+    pub leased_until: DateTime<Utc>,
+    pub chunks: Vec<EmbeddingPassageDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct EmbeddingHeartbeatRequest {
+    /// The runner's own count of passages embedded so far.
+    #[validate(range(min = 0, message = "done is not negative"))]
+    pub done: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingLeaseExtendedDto {
+    pub leased_until: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Validate)]
+pub struct EmbeddingReleaseRequest {
+    /// Why the slice failed; absent when it went well.
+    #[validate(length(max = 500, message = "error is at most 500 characters"))]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingReleaseDto {
+    /// Every passage of the book has its vector.
+    pub complete: bool,
+    pub remaining: i64,
+    pub attempts: i32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

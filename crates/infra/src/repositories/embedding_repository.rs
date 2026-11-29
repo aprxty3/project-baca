@@ -284,7 +284,11 @@ pub async fn extend_lease(
 pub enum ReleaseOutcome {
     /// Every passage of the book has its vector; the book is done now, and
     /// only this release saw it so.
-    Complete { book_id: Uuid, storage_path: String },
+    Complete {
+        book_id: Uuid,
+        storage_path: String,
+        attempts: i32,
+    },
     /// Passages still wait; `attempts` counts the leases that ended badly.
     Open { remaining: i64, attempts: i32 },
 }
@@ -349,6 +353,7 @@ pub async fn release_lease(
         ReleaseOutcome::Complete {
             book_id: released.book_id,
             storage_path: released.storage_path,
+            attempts: released.attempts,
         }
     } else {
         ReleaseOutcome::Open {

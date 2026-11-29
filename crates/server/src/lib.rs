@@ -587,6 +587,13 @@ pub fn create_app(state: Arc<AppState>) -> Router {
             account_writes(routes::saved_quotes_routes()),
         )
         .nest("/api/v1/admin", routes::admin_routes())
+        .nest(
+            "/api/v1/internal/embedding",
+            routes::internal_embedding_routes().layer(axum_mw::from_fn_with_state(
+                state.clone(),
+                crate::middleware::require_runner,
+            )),
+        )
         .merge(public(routes::pages_routes()))
         .fallback(not_found_handler)
         .layer(axum_mw::from_fn(error::envelope_rejections))

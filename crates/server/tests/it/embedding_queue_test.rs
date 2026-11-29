@@ -213,10 +213,12 @@ async fn embedding_leases_end_to_end() {
     if let Some(Ok(ReleaseOutcome::Complete {
         book_id,
         storage_path,
+        attempts,
     })) = complete.first()
     {
         assert_eq!(*book_id, second.book_id);
         assert_eq!(*storage_path, format!("raw-epubs/{book_id}.epub"));
+        assert_eq!(*attempts, 0);
     }
     assert_eq!(
         scalar_i64(
