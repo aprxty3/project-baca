@@ -16,7 +16,8 @@ use axum::{
 };
 use infra::ai::embedding::PASSAGE_PREFIX;
 use infra::repositories::embedding_repository::{
-    ReleaseOutcome, extend_lease, lease_next, pending_summary, release_lease, store_vectors,
+    ReleaseOutcome, extend_lease, lease_next, pending_summary, release_lease, spot_check_passage,
+    store_vectors,
 };
 use infra::{REDIS_RETRY_AFTER_SECS, publish_ingestion_job};
 use shared::{
@@ -44,13 +45,27 @@ pub const CANARY_TEXTS: [&str; 2] = [
     "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered the rightful property of some one or other of their daughters.",
 ];
 
-/// Least cosine between a runner's canary vector and the server's own.
+/// Least cosine between a runner's vector and the server's own, for the
+/// canaries and for the spot-checked passage.
 const CANARY_MIN_COSINE: f64 = 0.99;
 
 /// One cosine per expected vector, each at least [`CANARY_MIN_COSINE`]. A
 /// missing vector or a NaN (a zero vector) fails, never passes.
 fn all_close(cosines: &[f64], expected: usize) -> bool {
     cosines.len() == expected && cosines.iter().all(|c| *c >= CANARY_MIN_COSINE)
+}
+
+/// 422 for an import whose vectors are not the server's; nothing is stored.
+fn mismatch(code: &str, message: &str, cosines: &[f64]) -> Response {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(ApiResponse::<()>::error(
+            code,
+            message,
+            Some(serde_json::json!({ "cosines": cosines, "min": CANARY_MIN_COSINE })),
+        )),
+    )
+        .into_response()
 }
 
 /// Queues the job that finishes a book's ingestion (cards, recaps,
@@ -200,9 +215,14 @@ async fn release(
 
 /// Stores the vectors of one book's passages. Every vector is checked
 /// before any is written: it comes from outside the host, and its canaries
-/// must match the server's own vectors or the whole import is refused.
-/// Valid whether or not the lease that asked for it still holds, since a
-/// digest's vector is the same whoever computed it.
+/// must match the server's own vectors or the whole import is refused. The
+/// canaries prove the model, not that each vector belongs to its passage,
+/// and a stored vector is never overwritten; so the server also embeds one
+/// imported passage, picked at random, and refuses the whole import when
+/// the runner's vector for it is not its own (a runner that shuffles its
+/// vectors is caught, sooner the more it shuffles). Valid whether or not the
+/// lease that asked for it still holds, since a digest's vector is the same
+/// whoever computed it.
 async fn import_vectors(
     State(state): State<Arc<AppState>>,
     Path(book_id): Path<Uuid>,
@@ -228,15 +248,33 @@ async fn import_vectors(
         .collect();
     if !all_close(&cosines, CANARY_TEXTS.len()) {
         tracing::error!(target: "server::runner", event = "runner.import.canary_mismatch", %book_id, ?cosines, "Canary vectors drifted; import refused");
-        return Ok((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(ApiResponse::<()>::error(
-                error_code::CANARY_MISMATCH,
-                "The canary vectors do not match the server's; nothing was stored",
-                Some(serde_json::json!({ "cosines": cosines, "min": CANARY_MIN_COSINE })),
-            )),
-        )
-            .into_response());
+        return Ok(mismatch(
+            error_code::CANARY_MISMATCH,
+            "The canary vectors do not match the server's; nothing was stored",
+            &cosines,
+        ));
+    }
+    let digests: Vec<&str> = req.vectors.iter().map(|v| v.digest.as_str()).collect();
+    if let Some((digest, text)) = spot_check_passage(&state.db, book_id, &digests).await? {
+        let sent = req
+            .vectors
+            .iter()
+            .find(|v| v.digest == digest)
+            .map(|v| &v.embedding);
+        let mine = state.embedding.embed_passages(&[text]).await?;
+        let cosines: Vec<f64> = sent
+            .into_iter()
+            .zip(&mine)
+            .map(|(sent, mine)| cosine(sent, mine))
+            .collect();
+        if !all_close(&cosines, 1) {
+            tracing::error!(target: "server::runner", event = "runner.import.spot_check_mismatch", %book_id, %digest, ?cosines, "Imported vector is not its passage's; import refused");
+            return Ok(mismatch(
+                error_code::SPOT_CHECK_MISMATCH,
+                "A vector does not match its passage; nothing was stored",
+                &cosines,
+            ));
+        }
     }
     let items: Vec<(String, Vec<f32>)> = req
         .vectors

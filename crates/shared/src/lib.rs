@@ -91,6 +91,11 @@ pub mod error_code {
     /// An embedding import whose canary vectors drifted from the server's
     /// own. Only the internal runner routes send it, so no client copy.
     pub const CANARY_MISMATCH: &str = "CANARY_MISMATCH";
+
+    /// An embedding import whose vector for one passage, picked at random,
+    /// is not the server's own vector of that passage's text. Runner routes
+    /// only, like [`CANARY_MISMATCH`].
+    pub const SPOT_CHECK_MISMATCH: &str = "SPOT_CHECK_MISMATCH";
 }
 
 /// Common application errors

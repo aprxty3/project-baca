@@ -319,6 +319,35 @@ async fn complete_drained<F: Future<Output = Result<String, AppError>>>(
     Ok(completed)
 }
 
+/// One passage of `book_id` among `digests`, picked at random and one still
+/// waiting when there is one, for the server to embed itself and compare
+/// with the import: `(digest, text)`, or `None` when the book has none of
+/// them. `digests` are validated hex, so a comma joins them safely.
+pub async fn spot_check_passage(
+    db: &DatabaseConnection,
+    book_id: Uuid,
+    digests: &[&str],
+) -> Result<Option<(String, String)>, AppError> {
+    #[derive(FromQueryResult)]
+    struct Passage {
+        text_digest: String,
+        chunk_text: String,
+    }
+    let sql = r#"
+        SELECT text_digest, chunk_text FROM book_chunks
+        WHERE book_id = $1 AND text_digest = ANY(string_to_array($2, ','))
+        ORDER BY embedding IS NOT NULL, random()
+        LIMIT 1
+    "#;
+    Ok(
+        Passage::find_by_statement(statement(sql, [book_id.into(), digests.join(",").into()]))
+            .one(db)
+            .await
+            .map_err(failed("Failed to pick a passage to check"))?
+            .map(|p| (p.text_digest, p.chunk_text)),
+    )
+}
+
 /// Keeps a live lease for another [`LEASE_TTL_MINUTES`]. A lease that has
 /// expired, or whose book left the queue, is lost: `Conflict`. `done` is the
 /// runner's own count, logged only; the stored count comes from imports.

@@ -85,14 +85,13 @@ async fn canaries(harness: &TestHarness) -> Vec<Vec<f32>> {
     embedded(harness, &texts).await
 }
 
-fn import_body(passages: &[String]) -> Value {
+async fn import_body(harness: &TestHarness, passages: &[String]) -> Value {
     let vectors: Vec<Value> = passages
         .iter()
-        .enumerate()
-        .map(|(i, t)| json!({ "digest": common::text_digest(t), "embedding": unit(i + 1) }))
+        .zip(embedded(harness, passages).await)
+        .map(|(t, v)| json!({ "digest": common::text_digest(t), "embedding": v }))
         .collect();
-    // The mock provider embeds every canary as the first unit vector.
-    json!({ "model": MODEL, "vectors": vectors, "canaries": [unit(0), unit(0)] })
+    json!({ "model": MODEL, "vectors": vectors, "canaries": canaries(harness).await })
 }
 
 async fn job_state(harness: &TestHarness, book: Uuid) -> (String, Option<Uuid>) {
@@ -267,8 +266,8 @@ async fn drifted_canaries_refuse_the_whole_import() {
     let harness = runner_harness().await;
     let passages = texts(2);
     let (book, _) = leased_book(&harness, &passages, 30, 0).await;
-    let mut body = import_body(&passages);
-    body["canaries"] = json!([unit(5), unit(0)]);
+    let mut body = import_body(&harness, &passages).await;
+    body["canaries"][0] = json!(unit(5));
 
     let (resp, answer) = harness
         .send_json_request(runner_call(
@@ -313,7 +312,7 @@ async fn a_book_whose_vectors_all_arrive_gets_one_finishing_job() {
             "POST",
             &format!("/books/{book}/vectors"),
             Some(&bearer()),
-            import_body(&passages),
+            import_body(&harness, &passages).await,
         ))
         .await;
     assert_eq!(resp.status(), StatusCode::OK, "{imported}");
@@ -402,7 +401,7 @@ async fn a_release_without_redis_keeps_the_lease_for_the_retry() {
             "POST",
             &format!("/books/{book}/vectors"),
             Some(&bearer()),
-            import_body(&passages),
+            import_body(&harness, &passages).await,
         ))
         .await;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -442,6 +441,38 @@ async fn a_release_without_redis_keeps_the_lease_for_the_retry() {
     harness.cleanup().await;
 }
 
+/// Honest canaries prove the model, not the order: a runner that hands
+/// each passage another passage's vector is caught by the server embedding
+/// one of them itself.
+#[tokio::test]
+async fn swapped_vectors_refuse_the_whole_import() {
+    let harness = runner_harness().await;
+    let passages = texts(2);
+    let (book, _) = leased_book(&harness, &passages, 30, 0).await;
+    let mut body = import_body(&harness, &passages).await;
+    let first = body["vectors"][0]["embedding"].take();
+    body["vectors"][0]["embedding"] = body["vectors"][1]["embedding"].take();
+    body["vectors"][1]["embedding"] = first;
+
+    let (resp, answer) = harness
+        .send_json_request(runner_call(
+            "POST",
+            &format!("/books/{book}/vectors"),
+            Some(&bearer()),
+            body,
+        ))
+        .await;
+
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(answer["error"]["code"], "SPOT_CHECK_MISMATCH");
+    assert_eq!(
+        waiting_chunks(&harness.state.db, book).await,
+        2,
+        "no row changed"
+    );
+    harness.cleanup().await;
+}
+
 /// A book whose last passages another book's import fills never sees its
 /// own release complete it; that import queues its finishing job.
 #[tokio::test]
@@ -461,7 +492,7 @@ async fn a_book_filled_by_another_books_import_is_finished_by_it() {
             "POST",
             &format!("/books/{leased}/vectors"),
             Some(&bearer()),
-            import_body(&shared),
+            import_body(&harness, &shared).await,
         ))
         .await;
 
