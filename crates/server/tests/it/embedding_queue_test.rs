@@ -87,6 +87,11 @@ async fn waiting_book(
     book_id
 }
 
+/// Stands in for the Redis queue: answers with a job id naming the upload.
+async fn queued(_book_id: Uuid, storage_path: String) -> Result<String, AppError> {
+    Ok(format!("job for {storage_path}"))
+}
+
 /// Passages no other test, and no other run, shares.
 fn texts(count: usize) -> Vec<String> {
     let tag = Uuid::new_v4();
@@ -192,8 +197,8 @@ async fn embedding_leases_end_to_end() {
         .unwrap();
     assert_eq!(stored.updated, 2);
     let (one, other) = tokio::join!(
-        release_lease(db, second.lease_id, None),
-        release_lease(db, second.lease_id, None)
+        release_lease(db, second.lease_id, None, queued),
+        release_lease(db, second.lease_id, None, queued)
     );
     let complete: Vec<_> = [&one, &other]
         .into_iter()
@@ -212,12 +217,12 @@ async fn embedding_leases_end_to_end() {
     );
     if let Some(Ok(ReleaseOutcome::Complete {
         book_id,
-        storage_path,
+        job_id,
         attempts,
     })) = complete.first()
     {
         assert_eq!(*book_id, second.book_id);
-        assert_eq!(*storage_path, format!("raw-epubs/{book_id}.epub"));
+        assert_eq!(*job_id, format!("job for raw-epubs/{book_id}.epub"));
         assert_eq!(*attempts, 0);
     }
     assert_eq!(
@@ -230,7 +235,7 @@ async fn embedding_leases_end_to_end() {
         1
     );
 
-    let failed = release_lease(db, again.lease_id, Some("colab exec timed out"))
+    let failed = release_lease(db, again.lease_id, Some("colab exec timed out"), queued)
         .await
         .unwrap();
     assert_eq!(

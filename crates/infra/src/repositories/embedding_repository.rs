@@ -282,11 +282,11 @@ pub async fn extend_lease(
 /// What a release left behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReleaseOutcome {
-    /// Every passage of the book has its vector; the book is done now, and
-    /// only this release saw it so.
+    /// Every passage of the book has its vector; the book is done now, only
+    /// this release saw it so, and `job_id` finishes its ingestion.
     Complete {
         book_id: Uuid,
-        storage_path: String,
+        job_id: String,
         attempts: i32,
     },
     /// Passages still wait; `attempts` counts the leases that ended badly.
@@ -294,13 +294,16 @@ pub enum ReleaseOutcome {
 }
 
 /// Gives a lease back, with the runner's error if its slice failed (an
-/// attempt). The release that finds no passage left marks the book done;
-/// the row lock it takes makes a second release of the same lease wait and
-/// then find nothing, so only one ever sees `Complete`.
+/// attempt). The release that finds no passage left marks the book done and
+/// calls `queue_finishing_job(book_id, storage_path)` before it commits: if
+/// that fails, nothing changes and the lease stays for the runner's retry.
+/// The row lock the release takes makes a second release of the same lease
+/// wait and then find nothing, so only one ever sees `Complete`.
 pub async fn release_lease(
     db: &DatabaseConnection,
     lease_id: Uuid,
     error: Option<&str>,
+    queue_finishing_job: impl AsyncFnOnce(Uuid, String) -> Result<String, AppError>,
 ) -> Result<ReleaseOutcome, AppError> {
     use sea_orm::ConnectionTrait;
 
@@ -352,7 +355,7 @@ pub async fn release_lease(
         .map_err(failed("Failed to mark the book embedded"))?;
         ReleaseOutcome::Complete {
             book_id: released.book_id,
-            storage_path: released.storage_path,
+            job_id: queue_finishing_job(released.book_id, released.storage_path).await?,
             attempts: released.attempts,
         }
     } else {

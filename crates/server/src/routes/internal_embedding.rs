@@ -18,8 +18,9 @@ use infra::ai::embedding::PASSAGE_PREFIX;
 use infra::repositories::embedding_repository::{
     ReleaseOutcome, extend_lease, lease_next, pending_summary, release_lease, store_vectors,
 };
+use infra::{REDIS_RETRY_AFTER_SECS, publish_ingestion_job};
 use shared::{
-    ApiResponse, EmbeddingCanaryDto, EmbeddingHeartbeatRequest, EmbeddingImportDto,
+    ApiResponse, AppError, EmbeddingCanaryDto, EmbeddingHeartbeatRequest, EmbeddingImportDto,
     EmbeddingImportRequest, EmbeddingLeaseDto, EmbeddingLeaseExtendedDto, EmbeddingLeaseRequest,
     EmbeddingPassageDto, EmbeddingPendingDto, EmbeddingReleaseDto, EmbeddingReleaseRequest,
     error_code,
@@ -131,19 +132,35 @@ async fn heartbeat(
     })))
 }
 
-/// Gives a lease back, with the error that ended its slice if any.
+/// Gives a lease back, with the error that ended its slice if any. The
+/// release that completes a book queues the job that finishes its
+/// ingestion (cards, recaps, publish); with Redis down it answers 503 and
+/// changes nothing, so the runner's retry queues it.
 async fn release(
     State(state): State<Arc<AppState>>,
     Path(lease_id): Path<Uuid>,
     Json(req): Json<EmbeddingReleaseRequest>,
 ) -> Result<impl IntoResponse, HttpError> {
     req.validate()?;
-    let outcome = release_lease(&state.db, lease_id, req.error.as_deref()).await?;
+    let queue = async |book_id: Uuid, storage_path: String| {
+        let mut redis = state.get_redis_conn().await?;
+        publish_ingestion_job(&mut redis, book_id, &storage_path)
+            .await
+            .map_err(|e| {
+                tracing::error!(target: "server::runner", error = %e, %book_id, "Finishing job not queued");
+                AppError::ServiceUnavailable {
+                    retry_after: REDIS_RETRY_AFTER_SECS,
+                }
+            })
+    };
+    let outcome = release_lease(&state.db, lease_id, req.error.as_deref(), queue).await?;
     let dto = match outcome {
         ReleaseOutcome::Complete {
-            book_id, attempts, ..
+            book_id,
+            job_id,
+            attempts,
         } => {
-            tracing::info!(target: "server::runner", event = "runner.book.embedded", %book_id, "Every passage vector of the book is in");
+            tracing::info!(target: "server::runner", event = "runner.book.embedded", %book_id, %job_id, "Embedding complete; finishing job queued");
             EmbeddingReleaseDto {
                 complete: true,
                 remaining: 0,

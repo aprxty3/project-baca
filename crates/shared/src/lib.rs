@@ -1088,7 +1088,8 @@ pub struct EmbeddingImportDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmbeddingReleaseDto {
-    /// Every passage of the book has its vector.
+    /// Every passage of the book has its vector, and the job that finishes
+    /// its ingestion is queued.
     pub complete: bool,
     pub remaining: i64,
     pub attempts: i32,
