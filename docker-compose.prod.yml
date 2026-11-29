@@ -258,6 +258,7 @@ services:
       APP_ENV: production
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_RELEASE: worker@${ROTARIA_VERSION}
+      WORKER_HEARTBEAT_URL: ${WORKER_HEARTBEAT_URL:-}
 
   edge:
     image: ${ROTARIA_EDGE_IMAGE:-ghcr.io/aprxty3/project-baca/edge:${ROTARIA_VERSION:?set ROTARIA_VERSION}}
