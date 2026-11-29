@@ -1224,13 +1224,27 @@ def await_runner(conn, cur, redis_client, job_id: str, fields: dict, total: int,
     return False
 
 
+def known_vectors(cur, digests: list[str]) -> dict[str, str]:
+    """Vectors already stored for these digests in any book, as pgvector
+    literals. A digest names the model and the text, so its vector holds
+    wherever the digest appears: a rerun, a replay, or another edition."""
+    cur.execute(
+        """SELECT DISTINCT ON (text_digest) text_digest, embedding::text
+           FROM book_chunks WHERE text_digest = ANY(%s) AND embedding IS NOT NULL""",
+        (sorted(set(digests)),),
+    )
+    return {digest: vector for digest, vector in cur.fetchall()}
+
+
 def store_chunks(conn, cur, redis_client, settings: Settings, job_id: str, fields: dict, pending: list) -> bool:
-    """Writes the book's chunks with their vectors, computed here in `local`
-    mode and left to the runner in `colab` mode. Chunks already stored for
-    the same text are kept when they all carry a vector. Returns False when
-    the book now waits for the runner."""
+    """Writes the book's chunks with their vectors: reused by digest where
+    any book has one, the rest computed here in `local` mode and left to the
+    runner in `colab` mode. Chunks already stored for the same text are kept
+    when they all carry a vector. Returns False when the book now waits for
+    the runner."""
     book_id = fields["book_id"]
-    layout = sorted((chapter_id, index, text_digest(text)) for chapter_id, index, text, _ in pending)
+    rows = [(chunk, text_digest(chunk[2])) for chunk in pending]
+    layout = sorted((chapter_id, index, digest) for (chapter_id, index, _, _), digest in rows)
     cur.execute(
         """SELECT chapter_id::text, chunk_index, text_digest, embedding IS NOT NULL
            FROM book_chunks WHERE book_id = %s""",
@@ -1250,24 +1264,34 @@ def store_chunks(conn, cur, redis_client, settings: Settings, job_id: str, field
         # The rows stay: the runner may be writing their vectors right now.
         waiting = len({row[2] for row in stored if not row[3]})
         return await_runner(conn, cur, redis_client, job_id, fields, total, waiting)
+    # Read before the delete below, so this book's own vectors count too.
+    known = known_vectors(cur, [digest for _, digest in rows])
+    missing = len({digest for _, digest in rows if digest not in known})
+    LOG.info("job %s: %d passages to embed", job_id, missing)
     # A rerun replaces every chunk; the book is not published, so no reader
     # sees it half embedded.
     cur.execute("DELETE FROM book_chunks WHERE book_id = %s", (book_id,))
     if colab:
-        for chapter_id, index, text, anchor in pending:
-            insert_chunk(cur, book_id, chapter_id, index, text, anchor, None)
-        return await_runner(conn, cur, redis_client, job_id, fields, total, total)
-    conn.commit()
-    for offset in range(0, len(pending), 20):
-        batch = pending[offset : offset + 20]
-        # No transaction is open while the model works.
-        vectors = embed_batch([text for _, _, text, _ in batch], settings, job_id)
-        for (chapter_id, index, text, anchor), vector in zip(batch, vectors):
-            literal = "[" + ",".join(repr(v) for v in vector) + "]"
-            insert_chunk(cur, book_id, chapter_id, index, text, anchor, literal)
+        for (chapter_id, index, text, anchor), digest in rows:
+            insert_chunk(cur, book_id, chapter_id, index, text, anchor, known.get(digest))
+        if missing:
+            return await_runner(conn, cur, redis_client, job_id, fields, total, missing)
         conn.commit()
-        done = min(offset + 20, len(pending))
-        set_job(redis_client, job_id, "embedding", 55 + int(20 * done / len(pending)))
+        return True
+    conn.commit()
+    for offset in range(0, len(rows), 20):
+        batch = rows[offset : offset + 20]
+        # Each new text once, however often the batch repeats it.
+        new = {digest: text for (_, _, text, _), digest in batch if digest not in known}
+        if new:
+            # No transaction is open while the model works.
+            vectors = embed_batch(list(new.values()), settings, job_id)
+            known.update((d, "[" + ",".join(repr(v) for v in vector) + "]") for d, vector in zip(new, vectors))
+        for (chapter_id, index, text, anchor), digest in batch:
+            insert_chunk(cur, book_id, chapter_id, index, text, anchor, known[digest])
+        conn.commit()
+        done = min(offset + 20, len(rows))
+        set_job(redis_client, job_id, "embedding", 55 + int(20 * done / len(rows)))
     return True
 
 

@@ -350,6 +350,49 @@ class ColabModeLiveTest(unittest.TestCase):
         self.assertEqual(self.probe.client.hget(f"job:{job_id}", "status"), "published")
 
 
+@unittest.skipUnless(services_up() and database_up(), "live Redis and Postgres required")
+class DigestDedupLiveTest(unittest.TestCase):
+    """A text with a vector anywhere is not sent to the model again: not for
+    another book with the same text, not on a replay of the same book."""
+
+    def setUp(self):
+        settings = probe_settings()
+        self.first, self.second = IngestionProbe(settings), IngestionProbe(settings)
+        self.second.chapters = self.first.chapters
+        self.embedded: list[str] = []
+
+    def tearDown(self):
+        self.first.close()
+        self.second.close()
+
+    def model_service(self, url, payload, *_args, **_kwargs):
+        self.assertTrue(url.endswith("/embed"), url)
+        self.embedded.extend(payload["inputs"])
+        return [[1.0] + [0.0] * 767]
+
+    def ingest(self, probe: IngestionProbe) -> None:
+        with mock.patch.object(worker, "_post_json", self.model_service):
+            probe.run_job(embed=worker.embed_batch)
+        self.assertEqual(probe.query("SELECT status FROM books WHERE id = %s"), [["published"]])
+
+    def test_a_stored_vector_is_reused_by_its_digest(self):
+        self.ingest(self.first)
+        self.assertEqual(len(self.embedded), 2, "the first book embeds both passages")
+
+        with self.assertLogs("ingestion", "INFO") as logs:
+            self.ingest(self.second)
+        self.assertEqual(len(self.embedded), 2, "the same text in another book costs nothing")
+        self.assertTrue(any("0 passages to embed" in line for line in logs.output), logs.output)
+        self.assertEqual(
+            self.second.query("SELECT count(*) FROM book_chunks WHERE book_id = %s AND embedding IS NOT NULL"),
+            [[2]],
+        )
+
+        self.first.query("UPDATE books SET status = 'processing' WHERE id = %s RETURNING id")
+        self.ingest(self.first)
+        self.assertEqual(len(self.embedded), 2, "a replay costs nothing either")
+
+
 @unittest.skipUnless(services_up(), "live Redis required")
 class JobTtlLiveTest(unittest.TestCase):
     def test_every_job_hash_the_worker_writes_expires(self):

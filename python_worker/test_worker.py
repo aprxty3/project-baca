@@ -1601,8 +1601,11 @@ class RecordingDb:
         return ("Title", "Author", "en", self.status)
 
     def fetchall(self):
-        if self.events[-1][1].startswith("SELECT chapter_id::text"):
+        last = self.events[-1][1]
+        if last.startswith("SELECT chapter_id::text"):
             return self.rows
+        if last.startswith("SELECT DISTINCT ON (text_digest)"):
+            return [[digest, "[0.5]"] for _, _, digest, has_vector in self.rows if has_vector]
         return []
 
     def chunk_rows(self) -> list[tuple]:
@@ -1724,7 +1727,7 @@ class IngestionTransactionTest(unittest.TestCase):
         self.assertTrue(all("ON CONFLICT ON CONSTRAINT uq_tldr_cache DO UPDATE" in e[1] for e in upserts))
         self.assertTrue(any("status = 'published'" in e[1] for e in second.committed("UPDATE books")))
 
-    def test_a_resume_with_chunks_missing_embeds_the_book_again(self):
+    def test_a_resume_with_chunks_missing_embeds_only_those(self):
         redis_client = FakeRedis()
         calls = []
         embed = lambda texts, *_: calls.append(len(texts)) or [[0.5] * 768] * len(texts)  # noqa: E731
@@ -1734,8 +1737,9 @@ class IngestionTransactionTest(unittest.TestCase):
             self.run_job(first, batches, redis_client, embed)
         second = RecordingDb(status="processing", rows=first.chunk_rows()[:1])
         self.run_job(second, batches, redis_client, embed)
-        self.assertEqual(sum(calls), 4, "both runs embedded both chunks")
+        self.assertEqual(calls, [2, 1], "the stored vector was carried over by its digest")
         self.assertEqual(len(second.committed("DELETE FROM book_chunks")), 1)
+        self.assertEqual([row[3] for row in second.chunk_rows()], [True, True])
 
     def test_a_failed_batch_leaves_a_consistent_unpublished_book(self):
         def errored(custom_id, params):
