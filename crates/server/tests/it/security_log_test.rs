@@ -418,3 +418,15 @@ async fn test_smtp_failures_never_log_the_address() {
         harness.cleanup().await;
     }
 }
+
+/// A callsite first reached on another thread still logs on the capturing one.
+#[test]
+fn test_log_capture_survives_a_callsite_first_seen_on_another_thread() {
+    fn probe() {
+        tracing::warn!(event = "log_capture.probe", "probe");
+    }
+    let logs = LogCapture::start();
+    std::thread::spawn(probe).join().unwrap();
+    probe();
+    assert_eq!(logs.events("log_capture.probe").len(), 1);
+}

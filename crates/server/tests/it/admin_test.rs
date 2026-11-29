@@ -1151,13 +1151,20 @@ async fn test_dismissed_dead_letter_does_not_come_back() {
         .unwrap();
 
     let page = || admin_get("/api/v1/admin/dlq?limit=200", Some(&ctx.admin_token));
-    // Other tests write the shared stream too: the total must sit between
-    // the lengths read just before and just after the listing.
-    let len_before: u64 = redis.xlen(infra::INGESTION_DLQ_STREAM).await.unwrap();
-    let (_, before) = harness.send_json_request(page()).await;
-    let len_after: u64 = redis.xlen(infra::INGESTION_DLQ_STREAM).await.unwrap();
-    let total = before["data"]["total"].as_u64().unwrap();
-    assert!((len_before.min(len_after)..=len_before.max(len_after)).contains(&total));
+    // Other tests add and remove entries on the shared stream, so the length
+    // is not monotonic: keep the listing whose total equals the length read
+    // on both sides of it, a moment no other write interleaved.
+    let mut settled = None;
+    for _ in 0..50 {
+        let len_before: u64 = redis.xlen(infra::INGESTION_DLQ_STREAM).await.unwrap();
+        let (_, listing) = harness.send_json_request(page()).await;
+        let len_after: u64 = redis.xlen(infra::INGESTION_DLQ_STREAM).await.unwrap();
+        if len_before == len_after && listing["data"]["total"] == len_before {
+            settled = Some(listing);
+            break;
+        }
+    }
+    let before = settled.expect("the listing total matches the stream length");
     let listed = before["data"]["entries"]
         .as_array()
         .unwrap()

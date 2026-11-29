@@ -290,10 +290,14 @@ async fn test_scoped_quote_search_open_to_guests_and_validation() {
         .await
         .expect("Seeding must succeed");
 
+    // Unique IP per run isolates the guest bucket from other tests and re-runs.
+    let guest_ip = common::unique_ip("198.19");
+
     // Guest requests succeed without a token.
     let guest_req = Request::builder()
         .method("POST")
         .uri(format!("/api/v1/books/{}/quotes/search", seeded.book_id))
+        .header(common::CLIENT_IP_HEADER, &guest_ip)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             serde_json::json!({ "query": "foggy harbor" }).to_string(),
@@ -317,6 +321,7 @@ async fn test_scoped_quote_search_open_to_guests_and_validation() {
     let invalid_empty_req = Request::builder()
         .method("POST")
         .uri(format!("/api/v1/books/{}/quotes/search", seeded.book_id))
+        .header(common::CLIENT_IP_HEADER, &guest_ip)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(serde_json::json!({ "query": "" }).to_string()))
         .expect("Valid request");
@@ -328,6 +333,7 @@ async fn test_scoped_quote_search_open_to_guests_and_validation() {
     let invalid_short_req = Request::builder()
         .method("POST")
         .uri(format!("/api/v1/books/{}/quotes/search", seeded.book_id))
+        .header(common::CLIENT_IP_HEADER, &guest_ip)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(serde_json::json!({ "query": "ab" }).to_string()))
         .expect("Valid request");
@@ -339,6 +345,7 @@ async fn test_scoped_quote_search_open_to_guests_and_validation() {
     let invalid_limit_req = Request::builder()
         .method("POST")
         .uri(format!("/api/v1/books/{}/quotes/search", seeded.book_id))
+        .header(common::CLIENT_IP_HEADER, &guest_ip)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             serde_json::json!({ "query": "foggy harbor", "limit": 50 }).to_string(),
@@ -551,6 +558,7 @@ async fn test_scoped_quote_search_empty_book_returns_empty_array() {
     let req = Request::builder()
         .method("POST")
         .uri(format!("/api/v1/books/{empty_book_id}/quotes/search"))
+        .header(common::CLIENT_IP_HEADER, common::unique_ip("198.19"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             serde_json::json!({ "query": "anything at all", "limit": 5 }).to_string(),
