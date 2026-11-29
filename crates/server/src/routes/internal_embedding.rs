@@ -47,6 +47,12 @@ pub const CANARY_TEXTS: [&str; 2] = [
 /// Least cosine between a runner's canary vector and the server's own.
 const CANARY_MIN_COSINE: f64 = 0.99;
 
+/// One cosine per expected vector, each at least [`CANARY_MIN_COSINE`]. A
+/// missing vector or a NaN (a zero vector) fails, never passes.
+fn all_close(cosines: &[f64], expected: usize) -> bool {
+    cosines.len() == expected && cosines.iter().all(|c| *c >= CANARY_MIN_COSINE)
+}
+
 /// Queues the job that finishes a book's ingestion (cards, recaps,
 /// publish). With Redis down it fails as 503: the caller's transaction
 /// rolls back, and the runner's retry queues it.
@@ -220,7 +226,7 @@ async fn import_vectors(
         .zip(own)
         .map(|(sent, mine)| cosine(sent, mine))
         .collect();
-    if cosines.iter().any(|c| *c < CANARY_MIN_COSINE) {
+    if !all_close(&cosines, CANARY_TEXTS.len()) {
         tracing::error!(target: "server::runner", event = "runner.import.canary_mismatch", %book_id, ?cosines, "Canary vectors drifted; import refused");
         return Ok((
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -248,4 +254,20 @@ async fn import_vectors(
         unknown: outcome.unknown,
     }))
     .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_passes_only_with_every_cosine_close() {
+        assert!(all_close(&[0.995, 1.0], 2));
+        assert!(!all_close(&[0.995, 0.98], 2), "one drifted");
+        assert!(!all_close(&[0.995], 2), "one missing");
+        assert!(!all_close(&[], 1), "none at all");
+        assert!(!all_close(&[f64::NAN, 1.0], 2), "NaN is not close");
+        let zero = vec![0.0f32; 4];
+        assert!(cosine(&zero, &[1.0, 0.0, 0.0, 0.0]).is_nan());
+    }
 }
