@@ -253,6 +253,7 @@ services:
       S3_BUCKET_EPUBS: ${S3_BUCKET_EPUBS:-baca-epubs}
       S3_BUCKET_COVERS: ${S3_BUCKET_COVERS:-baca-covers}
       EMBEDDING_URL: http://embedder:80
+      EMBEDDING_MODE: ${EMBEDDING_MODE:-local}
       # Cards and recaps at ingestion; the server never calls Claude.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set the Anthropic API key}
       APP_ENV: production
