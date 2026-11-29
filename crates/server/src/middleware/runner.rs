@@ -14,8 +14,8 @@ use shared::AppError;
 use std::sync::Arc;
 
 /// Lets a request through only with `Authorization: Bearer <runner token>`.
-/// With no token configured the routes do not exist (404); a missing or
-/// wrong token is 401 and a security event, never with the token in it.
+/// With no token configured the routes do not exist (404); a missing, empty,
+/// or wrong token is 401 and a security event, never with the token in it.
 pub async fn require_runner(
     State(state): State<Arc<AppState>>,
     req: Request<Body>,
@@ -29,6 +29,7 @@ pub async fn require_runner(
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
+        .filter(|token| !token.is_empty())
         .map(|token| Sha256::digest(token.as_bytes()));
     // Compared in full whatever the first difference, so the time taken
     // says nothing about how much of the hash matched.

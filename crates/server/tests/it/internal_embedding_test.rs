@@ -176,6 +176,20 @@ async fn a_missing_or_wrong_runner_token_is_refused_and_logged() {
     harness.cleanup().await;
 }
 
+/// Config refuses the hash of an empty token; the middleware refuses an
+/// empty token whatever hash it was given.
+#[tokio::test]
+async fn an_empty_bearer_token_is_refused_even_against_its_own_hash() {
+    let harness =
+        TestHarness::with_config(|c| c.ai.runner_token_sha256 = Some(Sha256::digest(b"").into()))
+            .await;
+    let (resp, body) = harness
+        .send_json_request(runner_call("GET", "/pending", Some("Bearer "), json!({})))
+        .await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{body}");
+    harness.cleanup().await;
+}
+
 #[tokio::test]
 async fn invalid_vectors_are_refused_before_anything_is_stored() {
     let harness = runner_harness().await;

@@ -245,8 +245,11 @@ impl Default for AiConfig {
     }
 }
 
+/// SHA-256 of the empty string: `printf '' | sha256sum`, an unset token.
+const EMPTY_TOKEN_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
 /// `EMBED_RUNNER_TOKEN_SHA256`: unset or blank is `None`; anything but 64
-/// hex characters stops the boot.
+/// hex characters, or the hash of an empty token, stops the boot.
 fn runner_token_sha256(value: Option<&str>) -> Result<Option<[u8; 32]>, AppError> {
     let Some(hex) = value.map(str::trim).filter(|v| !v.is_empty()) else {
         return Ok(None);
@@ -256,6 +259,11 @@ fn runner_token_sha256(value: Option<&str>) -> Result<Option<[u8; 32]>, AppError
     };
     if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(invalid());
+    }
+    if hex.eq_ignore_ascii_case(EMPTY_TOKEN_SHA256) {
+        return Err(AppError::ValidationError(
+            "EMBED_RUNNER_TOKEN_SHA256 is the hash of an empty token".to_string(),
+        ));
     }
     let mut hash = [0u8; 32];
     for (i, byte) in hash.iter_mut().enumerate() {
@@ -798,6 +806,7 @@ mod tests {
             "0".repeat(63),
             format!("{}g", "0".repeat(63)),
             "0".repeat(65),
+            EMPTY_TOKEN_SHA256.to_uppercase(),
         ] {
             let err = runner_token_sha256(Some(&bad)).unwrap_err().to_string();
             assert!(err.contains("EMBED_RUNNER_TOKEN_SHA256"), "{bad}: {err}");
