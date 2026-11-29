@@ -184,7 +184,8 @@ async fn seed_test_context(harness: &TestHarness) -> Result<SeededAiContext, Str
                 .to_string(),
         ),
         cfi_range: Set(Some("p-1".to_string())),
-        embedding: Set(PgVector::from(one_hot(0))),
+        embedding: Set(Some(PgVector::from(one_hot(0)))),
+        text_digest: Set(common::text_digest("semantic chunk A")),
         created_at: Set(now.into()),
     };
 
@@ -203,7 +204,8 @@ async fn seed_test_context(harness: &TestHarness) -> Result<SeededAiContext, Str
                 .to_string(),
         ),
         cfi_range: Set(None),
-        embedding: Set(PgVector::from(one_hot(1))),
+        embedding: Set(Some(PgVector::from(one_hot(1)))),
+        text_digest: Set(common::text_digest("semantic chunk B")),
         created_at: Set(now.into()),
     };
 
@@ -263,7 +265,8 @@ async fn seed_test_context(harness: &TestHarness) -> Result<SeededAiContext, Str
         chunk_index: Set(0),
         chunk_text: Set("Ph'nglui mglw'nafh Cthulhu R'lyeh wgah'nagl fhtagn.".to_string()),
         cfi_range: Set(None),
-        embedding: Set(PgVector::from(one_hot(0))),
+        embedding: Set(Some(PgVector::from(one_hot(0)))),
+        text_digest: Set(common::text_digest("semantic chunk other")),
         created_at: Set(now.into()),
     };
 

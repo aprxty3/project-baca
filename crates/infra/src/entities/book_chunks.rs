@@ -14,7 +14,10 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub chunk_text: String,
     pub cfi_range: Option<String>,
-    pub embedding: PgVector,
+    /// `None` while the passage waits for its vector from the runner.
+    pub embedding: Option<PgVector>,
+    #[sea_orm(column_type = "Text")]
+    pub text_digest: String,
     pub created_at: DateTimeWithTimeZone,
 }
 

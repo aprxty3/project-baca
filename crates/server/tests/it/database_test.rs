@@ -530,6 +530,8 @@ async fn test_db_foreign_key_and_optimized_index_coverage() {
         "idx_user_badges_badge_id",
         "idx_tldr_cache_chapter_id",
         "idx_books_published_year_id",
+        "idx_book_chunks_text_digest",
+        "idx_embedding_jobs_state",
     ];
 
     for idx_name in required_indexes {

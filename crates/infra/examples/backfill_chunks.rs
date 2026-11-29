@@ -55,7 +55,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let vectors = provider.embed_passages(&texts).await?;
         for (row, vector) in rows.into_iter().zip(vectors) {
             let mut active: book_chunks::ActiveModel = row.into();
-            active.embedding = Set(PgVector::from(vector));
+            active.embedding = Set(Some(PgVector::from(vector)));
             active.update(&db).await?;
         }
         done += texts.len() as u64;
