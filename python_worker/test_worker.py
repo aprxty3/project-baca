@@ -1531,6 +1531,19 @@ class TokenFitTest(unittest.TestCase):
         self.assertEqual(json.loads(seen[0].data)["inputs"][0], "title: none | text: word 0")
 
 
+class TextDigestTest(unittest.TestCase):
+    # From psql, with the expression of migration 20261130000012_embedding_queue:
+    # encode(sha256(convert_to('<model>' || E'\n' || 'title: none | text: Pagi itu kabut turun.', 'UTF8')), 'hex')
+    POSTGRES = "8cd22d8ee69178532b5b4f7bec55623fee4545e070d1f316a4b947e87e16b32a"
+
+    def test_the_worker_and_postgres_agree_on_a_passage_digest(self):
+        self.assertEqual(worker.text_digest("Pagi itu kabut turun."), self.POSTGRES)
+
+    def test_the_digest_changes_with_the_model(self):
+        with mock.patch.object(worker, "EMBEDDING_MODEL", "another-model"):
+            self.assertNotEqual(worker.text_digest("Pagi itu kabut turun."), self.POSTGRES)
+
+
 class RecordingDb:
     """A connection and cursor in one that logs statements and commits in
     order, so a test can see which work ran inside which transaction."""

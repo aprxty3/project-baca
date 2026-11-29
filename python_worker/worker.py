@@ -752,6 +752,13 @@ EMBEDDING_MODEL = "onnx-community/embeddinggemma-300m-ONNX@5090578d9565bb06545b4
 EMBED_MAX_TOKENS = 2048
 
 
+def text_digest(text: str) -> str:
+    """Fingerprint of what the model reads for a passage, model included, so
+    a vector is reused only for the same text under the same model. The
+    migration that added `book_chunks.text_digest` computes the same value."""
+    return hashlib.sha256(f"{EMBEDDING_MODEL}\n{PASSAGE_PREFIX}{text}".encode("utf-8")).hexdigest()
+
+
 def count_tokens(texts: list[str], settings: Settings, job_id: str = "") -> list[int]:
     """Tokens the model reads for each passage, from the service's own
     tokenizer (no model run, so a reader's query is not held up)."""
@@ -1336,8 +1343,8 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
                 literal = "[" + ",".join(repr(v) for v in vector) + "]"
                 cur.execute(
                     """INSERT INTO book_chunks
-                       (id, book_id, chapter_id, chunk_index, chunk_text, cfi_range, embedding)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s::vector)""",
+                       (id, book_id, chapter_id, chunk_index, chunk_text, cfi_range, text_digest, embedding)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s::vector)""",
                     (
                         str(uuid.uuid4()),
                         book_id,
@@ -1345,6 +1352,7 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
                         index,
                         text,
                         anchor,
+                        text_digest(text),
                         literal,
                     ),
                 )
