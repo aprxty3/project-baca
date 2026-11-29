@@ -483,3 +483,31 @@ async fn a_digest_shared_by_two_books_is_filled_once() {
     assert_eq!(again.already, 1, "and has nothing left to import");
     harness.cleanup().await;
 }
+
+#[tokio::test]
+async fn imports_sharing_digests_in_opposite_orders_do_not_deadlock() {
+    let harness = TestHarness::new().await;
+    let db = &harness.state.db;
+    let shared_texts = texts(6);
+    let first = waiting_book(&harness, "processing", &shared_texts, MAX_ATTEMPTS, None).await;
+    let second = waiting_book(&harness, "processing", &shared_texts, MAX_ATTEMPTS, None).await;
+    let items: Vec<(String, Vec<f32>)> = shared_texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (common::text_digest(t), unit(i)))
+        .collect();
+    let reversed: Vec<(String, Vec<f32>)> = items.iter().rev().cloned().collect();
+
+    let (one, other) = tokio::join!(
+        store_vectors(db, first, MODEL, &items, queued),
+        store_vectors(db, second, MODEL, &reversed, queued)
+    );
+
+    let (one, other) = (one.expect("first import"), other.expect("second import"));
+    assert_eq!(one.updated + other.updated, 6, "{one:?} {other:?}");
+    assert_eq!(
+        waiting_chunks(db, first).await + waiting_chunks(db, second).await,
+        0
+    );
+    harness.cleanup().await;
+}

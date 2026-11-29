@@ -226,9 +226,13 @@ pub async fn store_vectors<F: Future<Output = Result<String, AppError>>>(
         )));
     }
 
+    // One order for every import, so two that share digests lock the same
+    // rows in the same order and never deadlock.
+    let mut sorted: Vec<&(String, Vec<f32>)> = items.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
     let mut outcome = StoreOutcome::default();
     let mut filled_books: Vec<Uuid> = Vec::new();
-    for (digest, vector) in items {
+    for (digest, vector) in sorted {
         let filled = Filled::find_by_statement(statement(
             fill,
             [
