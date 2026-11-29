@@ -1800,3 +1800,48 @@ async fn test_quote_search_answers_503_while_the_model_is_down() {
     assert_eq!(json["error"]["code"], "AI_UNAVAILABLE");
     harness.cleanup().await;
 }
+
+/// A passage whose vector has not arrived from the runner is not a result:
+/// its distance is NULL, which would sort it last or fail the row.
+#[tokio::test]
+async fn quote_search_skips_chunks_without_vectors() {
+    let harness = TestHarness::new().await;
+    let seeded = seed_test_context(&harness)
+        .await
+        .expect("Seeding must succeed");
+    book_chunks::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        book_id: Set(seeded.book_id),
+        chapter_id: Set(seeded.chapter1_id),
+        chunk_index: Set(1),
+        chunk_text: Set("A passage still waiting for its vector.".to_string()),
+        cfi_range: Set(None),
+        embedding: Set(None),
+        text_digest: Set(common::text_digest("semantic chunk waiting")),
+        created_at: Set(Utc::now().into()),
+    }
+    .insert(&harness.state.db)
+    .await
+    .expect("seed waiting chunk");
+
+    let resp = harness
+        .send_request(guest_search(seeded.book_id, &common::unique_ip("198.19")))
+        .await;
+
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json: Value =
+        serde_json::from_slice(&to_bytes(resp.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    let contents: Vec<&str> = json["data"]
+        .as_array()
+        .expect("array")
+        .iter()
+        .filter_map(|hit| hit["content"].as_str())
+        .collect();
+    assert_eq!(
+        contents.len(),
+        2,
+        "only the two embedded chunks: {contents:?}"
+    );
+    assert!(!contents.iter().any(|c| c.contains("still waiting")));
+    harness.cleanup().await;
+}
