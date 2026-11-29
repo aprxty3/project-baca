@@ -1,6 +1,7 @@
 //! The queue of books whose passage vectors come from the external runner
-//! (ADR-52): a cheap summary for its watcher and one lease per book, so two
-//! runners never work on the same book.
+//! (ADR-52): a cheap summary for its watcher, one lease per book so two
+//! runners never work on the same book, idempotent imports, and the release
+//! that marks a book done exactly once.
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
@@ -246,5 +247,117 @@ pub async fn store_vectors(
     txn.commit()
         .await
         .map_err(failed("Failed to commit an import"))?;
+    Ok(outcome)
+}
+
+/// Keeps a live lease for another [`LEASE_TTL_MINUTES`]. A lease that has
+/// expired, or whose book left the queue, is lost: `Conflict`. `done` is the
+/// runner's own count, logged only; the stored count comes from imports.
+pub async fn extend_lease(
+    db: &DatabaseConnection,
+    lease_id: Uuid,
+    done: i32,
+) -> Result<DateTime<Utc>, AppError> {
+    #[derive(FromQueryResult)]
+    struct Extended {
+        book_id: Uuid,
+        leased_until: DateTime<Utc>,
+    }
+    let sql = r#"
+        UPDATE embedding_jobs
+           SET leased_until = NOW() + make_interval(mins => $2), heartbeat_at = NOW(), updated_at = NOW()
+         WHERE lease_id = $1 AND leased_until > NOW() AND state = 'pending'
+        RETURNING book_id, leased_until
+    "#;
+    let extended =
+        Extended::find_by_statement(statement(sql, [lease_id.into(), LEASE_TTL_MINUTES.into()]))
+            .one(db)
+            .await
+            .map_err(failed("Failed to extend a lease"))?
+            .ok_or_else(|| AppError::Conflict("Lease lost; lease the book again".to_string()))?;
+    tracing::info!(target: "infra::embedding", event = "embedding.lease.extended", %lease_id, book_id = %extended.book_id, done, "Embedding lease extended");
+    Ok(extended.leased_until)
+}
+
+/// What a release left behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseOutcome {
+    /// Every passage of the book has its vector; the book is done now, and
+    /// only this release saw it so.
+    Complete { book_id: Uuid, storage_path: String },
+    /// Passages still wait; `attempts` counts the leases that ended badly.
+    Open { remaining: i64, attempts: i32 },
+}
+
+/// Gives a lease back, with the runner's error if its slice failed (an
+/// attempt). The release that finds no passage left marks the book done;
+/// the row lock it takes makes a second release of the same lease wait and
+/// then find nothing, so only one ever sees `Complete`.
+pub async fn release_lease(
+    db: &DatabaseConnection,
+    lease_id: Uuid,
+    error: Option<&str>,
+) -> Result<ReleaseOutcome, AppError> {
+    use sea_orm::ConnectionTrait;
+
+    #[derive(FromQueryResult)]
+    struct Released {
+        book_id: Uuid,
+        state: String,
+        storage_path: String,
+        attempts: i32,
+    }
+    #[derive(FromQueryResult)]
+    struct Remaining {
+        remaining: i64,
+    }
+    let release = r#"
+        UPDATE embedding_jobs
+           SET lease_id = NULL, leased_until = NULL,
+               attempts = attempts + CASE WHEN $2::text IS NULL THEN 0 ELSE 1 END,
+               last_error = COALESCE(left($2::text, 500), last_error), updated_at = NOW()
+         WHERE lease_id = $1
+        RETURNING book_id, state, storage_path, attempts
+    "#;
+    let waiting =
+        "SELECT count(*) AS remaining FROM book_chunks WHERE book_id = $1 AND embedding IS NULL";
+
+    let txn = db
+        .begin()
+        .await
+        .map_err(failed("Failed to open a release"))?;
+    let released = Released::find_by_statement(statement(
+        release,
+        [lease_id.into(), error.map(str::to_string).into()],
+    ))
+    .one(&txn)
+    .await
+    .map_err(failed("Failed to release a lease"))?
+    .ok_or_else(|| AppError::NotFound("Lease not found".to_string()))?;
+    let remaining = Remaining::find_by_statement(statement(waiting, [released.book_id.into()]))
+        .one(&txn)
+        .await
+        .map_err(failed("Failed to count the waiting passages"))?
+        .map_or(0, |row| row.remaining);
+    let outcome = if remaining == 0 && released.state == "pending" {
+        txn.execute_raw(statement(
+            "UPDATE embedding_jobs SET state = 'done', updated_at = NOW() WHERE book_id = $1",
+            [released.book_id.into()],
+        ))
+        .await
+        .map_err(failed("Failed to mark the book embedded"))?;
+        ReleaseOutcome::Complete {
+            book_id: released.book_id,
+            storage_path: released.storage_path,
+        }
+    } else {
+        ReleaseOutcome::Open {
+            remaining,
+            attempts: released.attempts,
+        }
+    };
+    txn.commit()
+        .await
+        .map_err(failed("Failed to commit a release"))?;
     Ok(outcome)
 }
