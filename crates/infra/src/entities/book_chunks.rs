@@ -16,8 +16,10 @@ pub struct Model {
     pub cfi_range: Option<String>,
     /// `None` while the passage waits for its vector from the runner.
     pub embedding: Option<PgVector>,
-    #[sea_orm(column_type = "Text")]
-    pub text_digest: String,
+    /// `None` for a vector written before digests existed: its model is
+    /// unknown, so it is never reused for another passage.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub text_digest: Option<String>,
     pub created_at: DateTimeWithTimeZone,
 }
 

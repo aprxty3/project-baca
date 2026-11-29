@@ -185,7 +185,7 @@ async fn seed_test_context(harness: &TestHarness) -> Result<SeededAiContext, Str
         ),
         cfi_range: Set(Some("p-1".to_string())),
         embedding: Set(Some(PgVector::from(one_hot(0)))),
-        text_digest: Set(common::text_digest("semantic chunk A")),
+        text_digest: Set(Some(common::text_digest("semantic chunk A"))),
         created_at: Set(now.into()),
     };
 
@@ -205,7 +205,7 @@ async fn seed_test_context(harness: &TestHarness) -> Result<SeededAiContext, Str
         ),
         cfi_range: Set(None),
         embedding: Set(Some(PgVector::from(one_hot(1)))),
-        text_digest: Set(common::text_digest("semantic chunk B")),
+        text_digest: Set(Some(common::text_digest("semantic chunk B"))),
         created_at: Set(now.into()),
     };
 
@@ -266,7 +266,7 @@ async fn seed_test_context(harness: &TestHarness) -> Result<SeededAiContext, Str
         chunk_text: Set("Ph'nglui mglw'nafh Cthulhu R'lyeh wgah'nagl fhtagn.".to_string()),
         cfi_range: Set(None),
         embedding: Set(Some(PgVector::from(one_hot(0)))),
-        text_digest: Set(common::text_digest("semantic chunk other")),
+        text_digest: Set(Some(common::text_digest("semantic chunk other"))),
         created_at: Set(now.into()),
     };
 
@@ -1817,7 +1817,7 @@ async fn quote_search_skips_chunks_without_vectors() {
         chunk_text: Set("A passage still waiting for its vector.".to_string()),
         cfi_range: Set(None),
         embedding: Set(None),
-        text_digest: Set(common::text_digest("semantic chunk waiting")),
+        text_digest: Set(Some(common::text_digest("semantic chunk waiting"))),
         created_at: Set(Utc::now().into()),
     }
     .insert(&harness.state.db)

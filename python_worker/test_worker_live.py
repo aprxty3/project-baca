@@ -392,6 +392,20 @@ class DigestDedupLiveTest(unittest.TestCase):
         self.ingest(self.first)
         self.assertEqual(len(self.embedded), 2, "a replay costs nothing either")
 
+    def test_a_vector_without_a_digest_is_never_reused(self):
+        forget = "UPDATE book_chunks SET text_digest = NULL WHERE book_id = %s RETURNING id"
+        self.ingest(self.first)
+        # What a chunk stored before digests existed looks like: another model's vector.
+        self.first.query(forget)
+
+        self.first.query("UPDATE books SET status = 'processing' WHERE id = %s RETURNING id")
+        self.ingest(self.first)
+        self.assertEqual(len(self.embedded), 4, "a replay of the same book embeds again")
+
+        self.first.query(forget)
+        self.ingest(self.second)
+        self.assertEqual(len(self.embedded), 6, "another book with the same text embeds again")
+
 
 @unittest.skipUnless(services_up(), "live Redis required")
 class JobTtlLiveTest(unittest.TestCase):

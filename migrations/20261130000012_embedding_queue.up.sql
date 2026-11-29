@@ -3,16 +3,17 @@ ALTER TABLE book_chunks ALTER COLUMN embedding DROP NOT NULL;
 
 -- SHA-256 of model, passage prompt, and text: the vector of one digest is
 -- valid wherever that digest appears. TEXT rather than CHAR(64), because a
--- text-typed parameter compared with CHAR skips the index.
+-- text-typed parameter compared with CHAR skips the index. NULL marks a
+-- vector of unknown model, written before digests existed: it is never
+-- reused, and a new ingestion of its book embeds it again. No backfill, so
+-- the table is locked only for the scans below.
 ALTER TABLE book_chunks ADD COLUMN IF NOT EXISTS text_digest TEXT;
-UPDATE book_chunks SET text_digest =
-    encode(sha256(convert_to('onnx-community/embeddinggemma-300m-ONNX@5090578d9565bb06545b4552f76e6bc2c93e4a66/onnx/model_q4.onnx'
-        || E'\n' || 'title: none | text: ' || chunk_text, 'UTF8')), 'hex')
-    WHERE text_digest IS NULL;
-ALTER TABLE book_chunks ALTER COLUMN text_digest SET NOT NULL;
+ALTER TABLE book_chunks DROP CONSTRAINT IF EXISTS chk_book_chunks_text_digest;
 ALTER TABLE book_chunks ADD CONSTRAINT chk_book_chunks_text_digest
     CHECK (text_digest ~ '^[0-9a-f]{64}$');
-CREATE INDEX IF NOT EXISTS idx_book_chunks_text_digest ON book_chunks (text_digest);
+-- Partial: every lookup names a digest, and the rows without one stay out.
+CREATE INDEX IF NOT EXISTS idx_book_chunks_text_digest ON book_chunks (text_digest)
+    WHERE text_digest IS NOT NULL;
 
 -- One row per book whose passages wait for the runner; it outlives the
 -- seven-day job hash in Redis.

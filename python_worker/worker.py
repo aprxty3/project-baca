@@ -757,8 +757,8 @@ EMBED_MAX_TOKENS = 2048
 
 def text_digest(text: str) -> str:
     """Fingerprint of what the model reads for a passage, model included, so
-    a vector is reused only for the same text under the same model. The
-    migration that added `book_chunks.text_digest` computes the same value."""
+    a vector is reused only for the same text under the same model. A chunk
+    stored before digests existed has none and is never reused."""
     return hashlib.sha256(f"{EMBEDDING_MODEL}\n{PASSAGE_PREFIX}{text}".encode("utf-8")).hexdigest()
 
 
@@ -1227,7 +1227,8 @@ def await_runner(conn, cur, redis_client, job_id: str, fields: dict, total: int,
 def known_vectors(cur, digests: list[str]) -> dict[str, str]:
     """Vectors already stored for these digests in any book, as pgvector
     literals. A digest names the model and the text, so its vector holds
-    wherever the digest appears: a rerun, a replay, or another edition."""
+    wherever the digest appears: a rerun, a replay, or another edition. A
+    chunk without a digest never matches."""
     cur.execute(
         """SELECT DISTINCT ON (text_digest) text_digest, embedding::text
            FROM book_chunks WHERE text_digest = ANY(%s) AND embedding IS NOT NULL""",
@@ -1245,8 +1246,9 @@ def store_chunks(conn, cur, redis_client, settings: Settings, job_id: str, field
     book_id = fields["book_id"]
     rows = [(chunk, text_digest(chunk[2])) for chunk in pending]
     layout = sorted((chapter_id, index, digest) for (chapter_id, index, _, _), digest in rows)
+    # A chunk without a digest matches no layout: its vector is re-embedded.
     cur.execute(
-        """SELECT chapter_id::text, chunk_index, text_digest, embedding IS NOT NULL
+        """SELECT chapter_id::text, chunk_index, COALESCE(text_digest, ''), embedding IS NOT NULL
            FROM book_chunks WHERE book_id = %s""",
         (book_id,),
     )

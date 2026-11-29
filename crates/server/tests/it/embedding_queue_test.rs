@@ -61,7 +61,7 @@ pub(crate) async fn waiting_book(
             chunk_text: Set(text.clone()),
             cfi_range: Set(None),
             embedding: Set(None),
-            text_digest: Set(common::text_digest(text)),
+            text_digest: Set(Some(common::text_digest(text))),
             created_at: Set(chrono::Utc::now().into()),
         }
         .insert(db)
