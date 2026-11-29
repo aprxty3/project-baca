@@ -1000,6 +1000,80 @@ pub struct EmbeddingReleaseRequest {
     pub error: Option<String>,
 }
 
+/// Width of `book_chunks.embedding`.
+pub const PASSAGE_VECTOR_DIMENSION: usize = 768;
+
+fn refusal(code: &'static str, message: &'static str) -> validator::ValidationError {
+    let mut err = validator::ValidationError::new(code);
+    err.message = Some(message.into());
+    err
+}
+
+/// A passage digest as the worker writes it: 64 lowercase hex characters.
+pub fn validate_passage_digest(digest: &str) -> Result<(), validator::ValidationError> {
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    if digest.len() != 64 || !digest.bytes().all(hex) {
+        return Err(refusal("digest", "digest is 64 lowercase hex characters"));
+    }
+    Ok(())
+}
+
+/// A normalized passage vector: the width of the column, every value
+/// finite, an L2 norm within 0.01 of 1.
+pub fn validate_passage_vector(vector: &[f32]) -> Result<(), validator::ValidationError> {
+    if vector.len() != PASSAGE_VECTOR_DIMENSION {
+        return Err(refusal("dimension", "a vector has 768 values"));
+    }
+    if !vector.iter().all(|v| v.is_finite()) {
+        return Err(refusal("finite", "every value of a vector is finite"));
+    }
+    let norm = vector
+        .iter()
+        .map(|v| f64::from(*v) * f64::from(*v))
+        .sum::<f64>()
+        .sqrt();
+    if (norm - 1.0).abs() > 0.01 {
+        return Err(refusal("norm", "a vector is normalized to length 1"));
+    }
+    Ok(())
+}
+
+pub fn validate_canary_vectors(canaries: &[Vec<f32>]) -> Result<(), validator::ValidationError> {
+    canaries
+        .iter()
+        .try_for_each(|vector| validate_passage_vector(vector))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct EmbeddingVectorDto {
+    #[validate(custom(function = "validate_passage_digest"))]
+    pub digest: String,
+    #[validate(custom(function = "validate_passage_vector"))]
+    pub embedding: Vec<f32>,
+}
+
+/// Vectors of one book's passages, with the canaries embedded the same way.
+#[derive(Debug, Clone, Serialize, Deserialize, Validate)]
+pub struct EmbeddingImportRequest {
+    #[validate(length(min = 1, max = 300, message = "model is 1-300 characters"))]
+    pub model: String,
+    #[validate(
+        length(min = 1, max = 512, message = "an import carries 1 to 512 vectors"),
+        nested
+    )]
+    pub vectors: Vec<EmbeddingVectorDto>,
+    #[validate(custom(function = "validate_canary_vectors"))]
+    pub canaries: Vec<Vec<f32>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingImportDto {
+    pub updated: u64,
+    pub already: u64,
+    /// Digests the book does not have; nothing was written for them.
+    pub unknown: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmbeddingReleaseDto {
     /// Every passage of the book has its vector.
@@ -1099,5 +1173,40 @@ mod tests {
         assert!(list.len() > 2000);
         assert!(list.windows(2).all(|w| w[0] < w[1]));
         assert!(list.iter().all(|p| p.len() >= 8 && *p == p.to_lowercase()));
+    }
+
+    #[test]
+    fn an_imported_vector_is_a_unit_vector_of_the_column_width() {
+        let mut unit = vec![0.0f32; PASSAGE_VECTOR_DIMENSION];
+        unit[3] = 1.0;
+        assert!(validate_passage_vector(&unit).is_ok());
+        unit[3] = 1.009;
+        assert!(validate_passage_vector(&unit).is_ok(), "within 0.01");
+        let refused = |v: &[f32]| validate_passage_vector(v).unwrap_err().code;
+        unit[3] = 2.0;
+        assert_eq!(refused(&unit), "norm");
+        unit[3] = f32::INFINITY;
+        assert_eq!(refused(&unit), "finite");
+        assert_eq!(refused(&unit[..767]), "dimension");
+    }
+
+    #[test]
+    fn a_digest_is_lowercase_hex_of_sha256_length() {
+        assert!(validate_passage_digest(&"0a".repeat(32)).is_ok());
+        for bad in [
+            "0A".repeat(32),
+            "0a".repeat(31),
+            format!("{}g", "0".repeat(63)),
+        ] {
+            assert!(validate_passage_digest(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_runner_name_is_short_lowercase_and_dashed() {
+        assert!(validate_runner_name("vps-1").is_ok());
+        for bad in ["", "VPS", "vps_1", &"a".repeat(65)] {
+            assert!(validate_runner_name(bad).is_err(), "{bad}");
+        }
     }
 }
