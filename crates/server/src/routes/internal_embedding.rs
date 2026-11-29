@@ -3,7 +3,10 @@
 //! it back. Mounted behind `require_runner` and left out of the OpenAPI
 //! document; the runner holds no database credential.
 
-use crate::{AppState, error::HttpError};
+use crate::{
+    AppState,
+    error::{HttpError, field_refusal},
+};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -16,9 +19,10 @@ use infra::repositories::embedding_repository::{
     ReleaseOutcome, extend_lease, lease_next, pending_summary, release_lease, store_vectors,
 };
 use shared::{
-    ApiResponse, EmbeddingHeartbeatRequest, EmbeddingImportDto, EmbeddingImportRequest,
-    EmbeddingLeaseDto, EmbeddingLeaseExtendedDto, EmbeddingLeaseRequest, EmbeddingPassageDto,
-    EmbeddingPendingDto, EmbeddingReleaseDto, EmbeddingReleaseRequest,
+    ApiResponse, EmbeddingCanaryDto, EmbeddingHeartbeatRequest, EmbeddingImportDto,
+    EmbeddingImportRequest, EmbeddingLeaseDto, EmbeddingLeaseExtendedDto, EmbeddingLeaseRequest,
+    EmbeddingPassageDto, EmbeddingPendingDto, EmbeddingReleaseDto, EmbeddingReleaseRequest,
+    error_code,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -26,6 +30,40 @@ use validator::Validate;
 
 /// 256 vectors as JSON take about 2.4 MB; every other route keeps axum's 2 MB.
 const IMPORT_BODY_LIMIT: usize = 4 * 1024 * 1024;
+
+/// Passages every lease carries and every import sends back embedded, so a
+/// change of GPU, driver, or library on the runner's side shows before its
+/// vectors reach the index. Public domain: the opening of the preamble of
+/// the 1945 Constitution, which Indonesian law keeps out of copyright, and
+/// of Pride and Prejudice (1813).
+const CANARY_TEXTS: [&str; 2] = [
+    "Bahwa sesungguhnya kemerdekaan itu ialah hak segala bangsa dan oleh sebab itu, maka penjajahan di atas dunia harus dihapuskan, karena tidak sesuai dengan perikemanusiaan dan perikeadilan. Dan perjuangan pergerakan kemerdekaan Indonesia telah sampailah kepada saat yang berbahagia dengan selamat sentausa mengantarkan rakyat Indonesia ke depan pintu gerbang kemerdekaan Negara Indonesia, yang merdeka, bersatu, berdaulat, adil dan makmur.",
+    "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered the rightful property of some one or other of their daughters.",
+];
+
+/// Least cosine between a runner's canary vector and the server's own.
+const CANARY_MIN_COSINE: f64 = 0.99;
+
+/// The server's vectors of [`CANARY_TEXTS`], computed once per process.
+/// An embedder that is down answers 503, so the runner tries again later
+/// instead of spending a session on vectors no import could check.
+async fn canary_vectors(state: &AppState) -> Result<&Vec<Vec<f32>>, HttpError> {
+    let texts: Vec<String> = CANARY_TEXTS.iter().map(|t| t.to_string()).collect();
+    Ok(state
+        .embedding_canaries
+        .get_or_try_init(|| state.embedding.embed_passages(&texts))
+        .await?)
+}
+
+fn cosine(a: &[f32], b: &[f32]) -> f64 {
+    let dot: f64 = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| f64::from(*x) * f64::from(*y))
+        .sum();
+    let norm = |v: &[f32]| v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
+    dot / (norm(a) * norm(b))
+}
 
 pub fn internal_embedding_routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -54,6 +92,7 @@ async fn lease(
     Json(req): Json<EmbeddingLeaseRequest>,
 ) -> Result<Response, HttpError> {
     req.validate()?;
+    canary_vectors(&state).await?;
     let Some(lease) = lease_next(&state.db, &req.runner, req.max_chunks).await? else {
         return Ok(StatusCode::NO_CONTENT.into_response());
     };
@@ -68,6 +107,12 @@ async fn lease(
             .chunks
             .into_iter()
             .map(|(digest, text)| EmbeddingPassageDto { digest, text })
+            .collect(),
+        canaries: CANARY_TEXTS
+            .iter()
+            .map(|text| EmbeddingCanaryDto {
+                text: text.to_string(),
+            })
             .collect(),
     }))
     .into_response())
@@ -118,15 +163,45 @@ async fn release(
 }
 
 /// Stores the vectors of one book's passages. Every vector is checked
-/// before any is written: it comes from outside the host. Valid whether or
-/// not the lease that asked for it still holds, since a digest's vector is
-/// the same whoever computed it.
+/// before any is written: it comes from outside the host, and its canaries
+/// must match the server's own vectors or the whole import is refused.
+/// Valid whether or not the lease that asked for it still holds, since a
+/// digest's vector is the same whoever computed it.
 async fn import_vectors(
     State(state): State<Arc<AppState>>,
     Path(book_id): Path<Uuid>,
     Json(req): Json<EmbeddingImportRequest>,
-) -> Result<impl IntoResponse, HttpError> {
+) -> Result<Response, HttpError> {
     req.validate()?;
+    if req.canaries.len() != CANARY_TEXTS.len() {
+        return Err(field_refusal(
+            "canaries",
+            "count",
+            format!(
+                "an import carries the {} canary vectors in lease order",
+                CANARY_TEXTS.len()
+            ),
+        ));
+    }
+    let own = canary_vectors(&state).await?;
+    let cosines: Vec<f64> = req
+        .canaries
+        .iter()
+        .zip(own)
+        .map(|(sent, mine)| cosine(sent, mine))
+        .collect();
+    if cosines.iter().any(|c| *c < CANARY_MIN_COSINE) {
+        tracing::error!(target: "server::runner", event = "runner.import.canary_mismatch", %book_id, ?cosines, "Canary vectors drifted; import refused");
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(ApiResponse::<()>::error(
+                error_code::CANARY_MISMATCH,
+                "The canary vectors do not match the server's; nothing was stored",
+                Some(serde_json::json!({ "cosines": cosines, "min": CANARY_MIN_COSINE })),
+            )),
+        )
+            .into_response());
+    }
     let items: Vec<(String, Vec<f32>)> = req
         .vectors
         .into_iter()
@@ -140,5 +215,6 @@ async fn import_vectors(
         updated: outcome.updated,
         already: outcome.already,
         unknown: outcome.unknown,
-    })))
+    }))
+    .into_response())
 }

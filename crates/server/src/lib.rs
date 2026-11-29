@@ -41,6 +41,9 @@ pub struct AppState {
     pub storage: Option<Arc<StorageService>>,
     /// Bounds the Argon2 work of logins, signups and password changes.
     pub argon2: Argon2Gate,
+    /// This server's own vectors of the embedding runner's canary passages,
+    /// computed at the first lease rather than at boot.
+    pub embedding_canaries: Arc<tokio::sync::OnceCell<Vec<Vec<f32>>>>,
 }
 
 impl AppState {

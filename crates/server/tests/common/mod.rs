@@ -108,6 +108,7 @@ impl TestHarness {
             embedding,
             storage,
             argon2: infra::Argon2Gate::new(config.server.argon2_max_concurrency),
+            embedding_canaries: Arc::default(),
         });
 
         let app = create_app(state.clone());

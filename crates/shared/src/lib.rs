@@ -87,6 +87,10 @@ pub mod error_code {
         DATABASE_ERROR,
         INTERNAL_ERROR,
     ];
+
+    /// An embedding import whose canary vectors drifted from the server's
+    /// own. Only the internal runner routes send it, so no client copy.
+    pub const CANARY_MISMATCH: &str = "CANARY_MISMATCH";
 }
 
 /// Common application errors
@@ -970,7 +974,14 @@ pub struct EmbeddingPassageDto {
     pub text: String,
 }
 
-/// A leased slice: embed `prefix + text` of each passage with `model`.
+/// A passage the server embeds itself, to compare with the runner's vector.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingCanaryDto {
+    pub text: String,
+}
+
+/// A leased slice: embed `prefix + text` of each passage and each canary
+/// with `model`, and send the canary vectors back in this order.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmbeddingLeaseDto {
     pub lease_id: Uuid,
@@ -979,6 +990,7 @@ pub struct EmbeddingLeaseDto {
     pub prefix: String,
     pub leased_until: DateTime<Utc>,
     pub chunks: Vec<EmbeddingPassageDto>,
+    pub canaries: Vec<EmbeddingCanaryDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Validate)]
