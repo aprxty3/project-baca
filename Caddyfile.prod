@@ -48,9 +48,10 @@
 	log_append user_agent {http.request.header.User-Agent}
 
 	# Content-hashed build output and the self-hosted fonts (renamed, never
-	# edited in place). The two matchers are exact complements.
-	@immutable path_regexp ^/(?:[a-z0-9_-]+-[0-9a-f]{16}(?:_bg)?\.(?:wasm|js|css)|fonts/[^/]+\.woff2)$
-	@revalidate not path_regexp ^/(?:[a-z0-9_-]+-[0-9a-f]{16}(?:_bg)?\.(?:wasm|js|css)|fonts/[^/]+\.woff2)$
+	# edited in place). The two matchers are exact complements. Trunk writes
+	# the WASM and loader hash as unpadded hex, so 1 to 16 characters.
+	@immutable path_regexp ^/(?:[a-z0-9_-]+-[0-9a-f]{1,16}(?:_bg)?\.(?:wasm|js|css)|fonts/[^/]+\.woff2)$
+	@revalidate not path_regexp ^/(?:[a-z0-9_-]+-[0-9a-f]{1,16}(?:_bg)?\.(?:wasm|js|css)|fonts/[^/]+\.woff2)$
 
 	# No server banner on any response: proxied, static, or an error Caddy
 	# writes itself (a 502 while the API restarts, a missing file).
