@@ -6,6 +6,8 @@ No Redis, MinIO, Postgres, or network access required.
 
 import io
 import json
+import os
+import sys
 import unittest
 import urllib.error
 import urllib.parse
@@ -450,13 +452,16 @@ class FailureHandlingTest(unittest.TestCase):
         with mock.patch.object(worker, "make_db", return_value=conn), \
              mock.patch.object(worker, "dead_letter"):
             worker.fail_job(mock.MagicMock(), worker.Settings(), "1-0", {"job_id": "j", "book_id": "b"}, "why")
-        (update, update_params), (delete, delete_params) = [
+        (update, update_params), *deletes = [
             c.args for c in conn.cursor.return_value.execute.call_args_list
         ]
         self.assertIn("status = 'draft'", update)
         self.assertIn("status = 'processing'", update)
         self.assertEqual(update_params, ("b",))
-        self.assertEqual((delete, delete_params), ("DELETE FROM book_chunks WHERE book_id = %s", ("b",)))
+        self.assertEqual(deletes, [
+            ("DELETE FROM book_chunks WHERE book_id = %s", ("b",)),
+            ("DELETE FROM embedding_jobs WHERE book_id = %s", ("b",)),
+        ])
         conn.commit.assert_called_once()
 
     def test_a_book_no_longer_processing_keeps_its_chunks(self):
@@ -1202,6 +1207,29 @@ class DatabaseUrlTest(unittest.TestCase):
         dbapi.connect.assert_called_once_with(
             user="rotaria_app", password="p@ss/w", host="db", port=5432, database="rotaria"
         )
+
+
+class EmbeddingModeTest(unittest.TestCase):
+    def test_local_unless_set(self):
+        with mock.patch.dict(os.environ, {"EMBEDDING_MODE": ""}):
+            self.assertEqual(worker.Settings().embedding_mode, "local")
+            del os.environ["EMBEDDING_MODE"]
+            self.assertEqual(worker.Settings().embedding_mode, "local")
+
+    def test_a_job_asking_for_local_embeds_here_in_colab_mode(self):
+        colab = worker.Settings(embedding_mode="colab")
+        self.assertEqual(worker.embedding_mode({"embed": "local"}, colab), "local")
+        self.assertEqual(worker.embedding_mode({}, colab), "colab")
+        self.assertEqual(worker.embedding_mode({}, worker.Settings(embedding_mode="local")), "local")
+
+    def test_an_unknown_mode_stops_the_worker_with_its_reason(self):
+        with mock.patch.dict(os.environ, {"EMBEDDING_MODE": "gpu"}), \
+             mock.patch.object(sys, "argv", ["worker.py"]), \
+             mock.patch.object(worker, "run") as run:
+            with self.assertRaises(SystemExit) as stop:
+                worker.main()
+        run.assert_not_called()
+        self.assertIn("EMBEDDING_MODE must be one of local, colab", str(stop.exception))
 
 
 class FakeRedis:

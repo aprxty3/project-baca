@@ -99,6 +99,9 @@ class Settings:
     embedding_dim: int = field(
         default_factory=lambda: int(env("EMBEDDING_DIMENSION", env("AI_DIMENSION", "768")))
     )
+    # `local` embeds passages here; `colab` stores them without vectors for
+    # the external runner (ADR-52).
+    embedding_mode: str = field(default_factory=lambda: env("EMBEDDING_MODE") or "local")
     # Cards and recaps; the SDK reads ANTHROPIC_API_KEY itself.
     llm_model: str = field(default_factory=lambda: env("LLM_MODEL_NAME", "claude-sonnet-5-5"))
     batch_poll_seconds: float = field(
@@ -1179,6 +1182,39 @@ def curator_reason(exc: BaseException) -> str:
     return f"Unexpected {type(exc).__name__}; the worker log has the details"
 
 
+EMBEDDING_MODES = ("local", "colab")
+
+
+def embedding_mode(fields: dict, settings: Settings) -> str:
+    """A job that asks for `embed=local` (the fallback) embeds here whatever
+    the worker's mode."""
+    return "local" if fields.get("embed") == "local" else settings.embedding_mode
+
+
+def insert_chunk(cur, book_id: str, chapter_id: str, index: int, text: str, anchor, vector) -> None:
+    """One chunk; ``vector`` is a pgvector literal, or None while the passage
+    waits for the runner."""
+    cur.execute(
+        """INSERT INTO book_chunks
+           (id, book_id, chapter_id, chunk_index, chunk_text, cfi_range, text_digest, embedding)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s::vector)""",
+        (str(uuid.uuid4()), book_id, chapter_id, index, text, anchor, text_digest(text), vector),
+    )
+
+
+def await_runner(cur, book_id: str, job_id: str, storage_path: str, total: int) -> None:
+    """Records the book as waiting for the runner. A new ingestion of the
+    same book starts the row over: count, attempts, and lease."""
+    cur.execute(
+        """INSERT INTO embedding_jobs (book_id, job_id, storage_path, model, total_chunks)
+           VALUES (%s, %s, %s, %s, %s)
+           ON CONFLICT (book_id) DO UPDATE SET job_id = EXCLUDED.job_id, storage_path = EXCLUDED.storage_path,
+               model = EXCLUDED.model, total_chunks = EXCLUDED.total_chunks, state = 'pending', done_chunks = 0,
+               attempts = 0, last_error = NULL, lease_id = NULL, leased_until = NULL, updated_at = NOW()""",
+        (book_id, job_id, storage_path, EMBEDDING_MODEL, total),
+    )
+
+
 def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
     """Runs the full 5-phase pipeline for one stream message (raises on failure).
 
@@ -1322,6 +1358,18 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
             raise PermanentJobError("EPUB yields no passages to embed")
 
         set_job(redis_client, job_id, "embedding", 55)
+        if embedding_mode(fields, settings) == "colab":
+            # The chunks and the queue row commit together, so the runner
+            # never leases half a book.
+            cur.execute("DELETE FROM book_chunks WHERE book_id = %s", (book_id,))
+            for chapter_id, index, text, anchor in pending:
+                insert_chunk(cur, book_id, chapter_id, index, text, anchor, None)
+            waiting = len({text_digest(text) for _, _, text, _ in pending})
+            await_runner(cur, book_id, job_id, storage_path, waiting)
+            conn.commit()
+            set_job(redis_client, job_id, "awaiting_embedding", 60)
+            LOG.info("book %s awaits %d passage vectors", book_id, waiting)
+            return
         embedded =_digest([EMBEDDING_MODEL, [(c, i, text) for c, i, text, _ in pending]])
         cur.execute("SELECT COUNT(*) FROM book_chunks WHERE book_id = %s", (book_id,))
         stored = cur.fetchone()[0]
@@ -1341,21 +1389,7 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
             vectors = embed_batch([text for _, _, text, _ in batch], settings, job_id)
             for (chapter_id, index, text, anchor), vector in zip(batch, vectors):
                 literal = "[" + ",".join(repr(v) for v in vector) + "]"
-                cur.execute(
-                    """INSERT INTO book_chunks
-                       (id, book_id, chapter_id, chunk_index, chunk_text, cfi_range, text_digest, embedding)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s::vector)""",
-                    (
-                        str(uuid.uuid4()),
-                        book_id,
-                        chapter_id,
-                        index,
-                        text,
-                        anchor,
-                        text_digest(text),
-                        literal,
-                    ),
-                )
+                insert_chunk(cur, book_id, chapter_id, index, text, anchor, literal)
             conn.commit()
             done = min(offset + 20, len(pending))
             set_job(redis_client, job_id, "embedding", 55 + int(20 * done / len(pending)))
@@ -1754,10 +1788,10 @@ def fail_job(redis_client, settings: Settings, msg_id: str, fields: dict, reason
 
 def return_to_draft(settings: Settings, book_id: str) -> None:
     """A book whose job failed for good is no longer processing, and the
-    chunks its run committed go with it, so neither the vector index nor the
-    curator's chunk count keeps them. Chapters stay (reading progress may
-    hold one); a replay rewrites them. Best effort: the dead letter already
-    holds the failure, and a replay moves it again."""
+    chunks its run committed go with it, so neither the vector index, the
+    curator's chunk count, nor the runner's queue keeps them. Chapters stay
+    (reading progress may hold one); a replay rewrites them. Best effort:
+    the dead letter already holds the failure, and a replay moves it again."""
     if not book_id:
         return
     try:
@@ -1770,6 +1804,7 @@ def return_to_draft(settings: Settings, book_id: str) -> None:
             )
             if cur.rowcount > 0:
                 cur.execute("DELETE FROM book_chunks WHERE book_id = %s", (book_id,))
+                cur.execute("DELETE FROM embedding_jobs WHERE book_id = %s", (book_id,))
             conn.commit()
         finally:
             conn.close()
@@ -1860,6 +1895,9 @@ def report_job_failure(job_id: str, exc: BaseException | None = None, message: s
 def main() -> None:
     if "--healthcheck" in sys.argv[1:]:
         sys.exit(0 if is_alive() else 1)
+    mode = Settings().embedding_mode
+    if mode not in EMBEDDING_MODES:
+        sys.exit(f"EMBEDDING_MODE must be one of {', '.join(EMBEDDING_MODES)}, not {mode!r}")
     init_error_tracking()
     if "--backfill-paragraphs" in sys.argv[1:]:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
