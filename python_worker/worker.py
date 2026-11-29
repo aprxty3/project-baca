@@ -1297,8 +1297,9 @@ def store_chunks(conn, cur, redis_client, settings: Settings, job_id: str, field
     return True
 
 
-def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
-    """Runs the full 5-phase pipeline for one stream message (raises on failure).
+def process_message(msg_id: str, fields: dict, settings: Settings) -> bool:
+    """Runs the full 5-phase pipeline for one stream message (raises on
+    failure) and returns whether it published the book.
 
     No transaction stays open across slow work: metadata, chapters, and each
     embedding batch commit on their own, the Claude batches (up to 24 h) run
@@ -1334,14 +1335,14 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
             # spend embeddings on it.
             set_job(redis_client, job_id, "failed", 100, error=ARCHIVED_ERROR)
             LOG.info("book %s is archived; ingestion skipped", book_id)
-            return
+            return False
         if row[3] == "published":
             # Only a redelivery reaches a published book (the worker died
             # between the publish and the ack). Running it again would empty
             # the live book's chunks for the length of the run.
             set_job(redis_client, job_id, "published", 100)
             LOG.info("book %s is already published; redelivered job acknowledged", book_id)
-            return
+            return False
         # The catalog shows the book as processing until it publishes; a
         # failure for good hands it back to draft (see fail_job).
         cur.execute(
@@ -1424,7 +1425,7 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
             conn.rollback()
             set_job(redis_client, job_id, "failed", 100, error=ARCHIVED_ERROR)
             LOG.info("book %s was archived before embedding; ingestion stopped", book_id)
-            return
+            return False
 
         # Before any money is spent: a worker without its key fails for good.
         llm = make_llm()
@@ -1441,7 +1442,7 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
 
         set_job(redis_client, job_id, "embedding", 55)
         if not store_chunks(conn, cur, redis_client, settings, job_id, fields, pending):
-            return
+            return False
 
         # Archived while the model worked: the batches would be paid for nothing.
         cur.execute("SELECT status FROM books WHERE id = %s", (book_id,))
@@ -1450,7 +1451,7 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
         if current is not None and current[-1] == "archived":
             set_job(redis_client, job_id, "failed", 100, error=ARCHIVED_ERROR)
             LOG.info("book %s was archived before its summaries; ingestion stopped", book_id)
-            return
+            return False
         # The batches may run a day; Postgres may restart meanwhile, so the
         # publish below opens a connection of its own.
         cur.close()
@@ -1502,9 +1503,10 @@ def process_message(msg_id: str, fields: dict, settings: Settings) -> None:
         if not published:
             set_job(redis_client, job_id, "failed", 100, error=ARCHIVED_ERROR)
             LOG.info("book %s was archived during ingestion; left archived", book_id)
-            return
+            return False
         set_job(redis_client, job_id, "published", 100)
         LOG.info("book %s published (%d words)", book_id, total_words)
+        return True
     finally:
         try:
             cur.close()
@@ -1794,7 +1796,7 @@ def handle_entry(redis_client, settings: Settings, consumer: str, msg_id: str, f
         return False
     try:
         with keep_claimed(redis_client, settings, consumer, msg_id):
-            process_message(msg_id, fields, settings)
+            published = process_message(msg_id, fields, settings)
     except WorkerShutdown:
         release_job(redis_client, job_id)
         LOG.info("shutdown: job %s released unacknowledged", job_id)
@@ -1817,7 +1819,7 @@ def handle_entry(redis_client, settings: Settings, consumer: str, msg_id: str, f
             )
         return False
     redis_client.xack(settings.stream, settings.group, msg_id)
-    return True
+    return published
 
 
 def fail_job(redis_client, settings: Settings, msg_id: str, fields: dict, reason: str) -> None:

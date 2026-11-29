@@ -437,6 +437,16 @@ class FailureHandlingTest(unittest.TestCase):
         self.assertEqual(dead.call_args.args[4], "Embedding service unavailable (HTTP 503)")
         client.xack.assert_called_once()
 
+    def test_a_book_left_to_the_runner_is_acknowledged_but_not_published(self):
+        client = mock.MagicMock()
+        client.pipeline.return_value.execute.return_value = [1, True]
+        fields = {"job_id": "j", "book_id": "b", "storage_path": "p"}
+        with mock.patch.object(worker, "keep_claimed"), \
+             mock.patch.object(worker, "process_message", return_value=False):
+            published = worker.handle_entry(client, worker.Settings(), "c", "9-0", fields)
+        self.assertFalse(published)
+        client.xack.assert_called_once()
+
     def test_a_deleted_pending_entry_is_acknowledged_and_skipped(self):
         client = mock.MagicMock()
         client.xautoclaim.return_value = ["0-0", [("5-0", None)], []]
