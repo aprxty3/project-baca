@@ -139,3 +139,112 @@ pub async fn lease_next(
         chunks,
     }))
 }
+
+/// What one import did with each digest it carried.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StoreOutcome {
+    /// Digests whose waiting passages took the vector now.
+    pub updated: u64,
+    /// Digests of this book that already had their vector.
+    pub already: u64,
+    /// Digests this book does not have; nothing was written for them.
+    pub unknown: u64,
+}
+
+fn vector_literal(vector: &[f32]) -> String {
+    let values: Vec<String> = vector.iter().map(f32::to_string).collect();
+    format!("[{}]", values.join(","))
+}
+
+/// Writes imported vectors into every passage, in any book, that waits for
+/// the same digest, and never over a vector already stored, so a repeated
+/// import changes nothing. Only digests of `book_id` are written, and only
+/// when `model` is the one the book waits for. The vectors themselves are
+/// checked by the caller.
+pub async fn store_vectors(
+    db: &DatabaseConnection,
+    book_id: Uuid,
+    model: &str,
+    items: &[(String, Vec<f32>)],
+) -> Result<StoreOutcome, AppError> {
+    use sea_orm::ConnectionTrait;
+
+    #[derive(FromQueryResult)]
+    struct Waiting {
+        model: String,
+    }
+    #[derive(FromQueryResult)]
+    struct Found {
+        found: bool,
+    }
+
+    let fill = r#"
+        UPDATE book_chunks SET embedding = $1::vector
+        WHERE text_digest = $2 AND embedding IS NULL
+          AND EXISTS (SELECT 1 FROM book_chunks WHERE book_id = $3 AND text_digest = $2)
+    "#;
+    let in_book = "SELECT EXISTS (SELECT 1 FROM book_chunks WHERE book_id = $1 AND text_digest = $2) AS found";
+    let progress = r#"
+        UPDATE embedding_jobs SET updated_at = NOW(), done_chunks = (
+            SELECT count(DISTINCT text_digest) FROM book_chunks
+            WHERE book_id = $1 AND embedding IS NOT NULL)
+        WHERE book_id = $1
+    "#;
+
+    let txn = db
+        .begin()
+        .await
+        .map_err(failed("Failed to open an import"))?;
+    let waiting = Waiting::find_by_statement(statement(
+        "SELECT model FROM embedding_jobs WHERE book_id = $1",
+        [book_id.into()],
+    ))
+    .one(&txn)
+    .await
+    .map_err(failed("Failed to read the embedding job"))?
+    .ok_or_else(|| AppError::NotFound("This book does not wait for passage vectors".to_string()))?;
+    if waiting.model != model {
+        return Err(AppError::Conflict(format!(
+            "This book waits for vectors of {}, not {model}",
+            waiting.model
+        )));
+    }
+
+    let mut outcome = StoreOutcome::default();
+    for (digest, vector) in items {
+        let written = txn
+            .execute_raw(statement(
+                fill,
+                [
+                    vector_literal(vector).into(),
+                    digest.as_str().into(),
+                    book_id.into(),
+                ],
+            ))
+            .await
+            .map_err(failed("Failed to store a passage vector"))?
+            .rows_affected();
+        if written > 0 {
+            outcome.updated += 1;
+            continue;
+        }
+        let known =
+            Found::find_by_statement(statement(in_book, [book_id.into(), digest.as_str().into()]))
+                .one(&txn)
+                .await
+                .map_err(failed("Failed to look up a digest"))?
+                .is_some_and(|row| row.found);
+        if known {
+            outcome.already += 1;
+        } else {
+            outcome.unknown += 1;
+        }
+    }
+    txn.execute_raw(statement(progress, [book_id.into()]))
+        .await
+        .map_err(failed("Failed to count the stored vectors"))?;
+    txn.commit()
+        .await
+        .map_err(failed("Failed to commit an import"))?;
+    Ok(outcome)
+}
