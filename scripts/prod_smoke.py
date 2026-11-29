@@ -20,7 +20,8 @@ import urllib.request
 from urllib.parse import urlsplit
 
 READ_PATH = "/read/a0000000-0000-4000-8000-000000000001"
-WASM = re.compile(r"/(web-[0-9a-f]{16}_bg\.wasm)")
+# Trunk writes the bundle hash as unpadded hex, so 1 to 16 characters.
+WASM = re.compile(r"/(web-[0-9a-f]{1,16}_bg\.wasm)")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 failures: list[str] = []
