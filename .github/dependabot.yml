@@ -64,6 +64,11 @@ updates:
       day: monday
     cooldown:
       default-days: 7
+    # Stored vectors are tied to the embedder build (ADR-49, ADR-52), so a TEI
+    # bump waits on `make embedding-parity`; Dependabot also cannot rewrite the
+    # `${EMBEDDER_IMAGE:-...}` default in the production file.
+    ignore:
+      - dependency-name: huggingface/text-embeddings-inference
     groups:
       minor-and-patch:
         update-types: [minor, patch]
