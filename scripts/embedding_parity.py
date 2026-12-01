@@ -18,6 +18,19 @@ Thresholds come from the T4 spike in #255 (median 0.99978, minimum 0.99946):
 median >= 0.9995 and p1, minimum >= 0.999. The hit@3 floor 0.88 is ADR-49's
 100-query result.
 
+scripts/embedding_eval_queries.jsonl targets three public domain books, each
+query searched among that book's chunks. CHUNKS for the set is every chunk of
+the three, as the worker's parse_epub cuts them (an upload in dev stores the
+same chunks):
+    War and Peace, Leo Tolstoy, trans. Louise and Aylmer Maude: Standard Ebooks
+        epub (2,022 chunks)
+    Pride and Prejudice, Jane Austen: Standard Ebooks epub (431 chunks)
+    Azab dan Sengsara, Merari Siregar (Balai Pustaka 1920): Indonesian
+        Wikisource, chapters Bab 1 to Bab 9 (136 chunks)
+34 queries are English to the English books, 33 Indonesian to the English
+books, 33 Indonesian to the Indonesian book; each `expect` occurs in exactly
+one chunk of its book.
+
 Standard library only.
 """
 import argparse
