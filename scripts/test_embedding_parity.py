@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import embedding_parity as parity  # noqa: E402
 
-THRESHOLDS = argparse.Namespace(min_median=0.9995, min_p1=0.999, min_cosine=0.999, hit_floor=0.88)
+THRESHOLDS = argparse.Namespace(min_median=0.9995, min_p1=0.999, min_cosine=0.999, hit_tolerance=0.02)
 
 
 def axis(i: int) -> list[float]:
@@ -38,8 +38,9 @@ class ParityTest(unittest.TestCase):
         self.assertEqual(parity.verdict(good, 0.88, 0.88, THRESHOLDS), [])
         self.assertTrue(parity.verdict([0.999] * 100, 0.9, 0.9, THRESHOLDS)[0].startswith("cosine median"))
         self.assertTrue(any("min" in f for f in parity.verdict([1.0] * 99 + [0.98], 0.9, 0.9, THRESHOLDS)))
-        self.assertTrue(any("< 0.88" in f for f in parity.verdict(good, 0.80, 0.80, THRESHOLDS)))
-        self.assertTrue(any("below the reference" in f for f in parity.verdict(good, 0.93, 0.90, THRESHOLDS)))
+        self.assertEqual(parity.verdict(good, 0.70, 0.68, THRESHOLDS), [])
+        self.assertTrue(any("below the reference" in f for f in parity.verdict(good, 0.70, 0.67, THRESHOLDS)))
+        self.assertTrue(parity.verdict(good, 0.70, float("nan"), THRESHOLDS))
         self.assertTrue(parity.verdict([float("nan")] * 3, 0.9, 0.9, THRESHOLDS))
 
     def test_digest_matches_the_worker(self):

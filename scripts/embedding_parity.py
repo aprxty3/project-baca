@@ -11,12 +11,15 @@ local TEI embedder (`make dev backend`, http://127.0.0.1:8090) with the
 production prompts. Exits 0 only when the candidate's cosine to the
 reference clears the median, 1st percentile and minimum thresholds, and its
 hit@3 on the query set (each query searched in its own book, a hit when one
-of the top three passages holds the query's `expect` text) reaches the floor
-and is not below the reference's.
+of the top three passages holds the query's `expect` text) is at most 0.02
+below the reference's.
 
-Thresholds come from the T4 spike in #255 (median 0.99978, minimum 0.99946):
-median >= 0.9995 and p1, minimum >= 0.999. The hit@3 floor 0.88 is ADR-49's
-100-query result.
+Cosine thresholds come from the T4 spike in #255 (median 0.99978, minimum
+0.99946): median >= 0.9995 and p1, minimum >= 0.999. The hit@3 check holds
+the candidate to the reference, not to a fixed quality bar (the model's own
+quality is ADR-49's): near-identical vectors still swap passages ranked 3rd
+and 4th, so the 0.02 tolerance lets two of 100 queries cross that line. On
+this set the reference scores 0.70.
 
 scripts/embedding_eval_queries.jsonl targets three public domain books, each
 query searched among that book's chunks. CHUNKS for the set is every chunk of
@@ -81,10 +84,9 @@ def verdict(cosines: list[float], hit_ref: float, hit_candidate: float, args) ->
                                 ("min", min(cosines), args.min_cosine)):
         if not value >= floor:
             failed.append(f"cosine {label} {value:.5f} < {floor}")
-    if not hit_candidate >= args.hit_floor:
-        failed.append(f"hit@3 {hit_candidate:.2f} < {args.hit_floor}")
-    if hit_candidate < hit_ref:
-        failed.append(f"hit@3 {hit_candidate:.2f} below the reference {hit_ref:.2f}")
+    # The epsilon keeps 0.70 - 0.02 from landing a hair above 0.68 in floating point.
+    if not hit_candidate >= hit_ref - args.hit_tolerance - 1e-9:
+        failed.append(f"hit@3 {hit_candidate:.2f} more than {args.hit_tolerance} below the reference {hit_ref:.2f}")
     return failed
 
 
@@ -125,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-median", type=float, default=0.9995)
     parser.add_argument("--min-p1", type=float, default=0.999)
     parser.add_argument("--min-cosine", type=float, default=0.999)
-    parser.add_argument("--hit-floor", type=float, default=0.88)
+    parser.add_argument("--hit-tolerance", type=float, default=0.02)
     args = parser.parse_args(argv)
 
     chunks = read_jsonl(args.chunks)
