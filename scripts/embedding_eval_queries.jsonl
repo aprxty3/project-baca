@@ -1,0 +1,100 @@
+{"lang": "en", "book": "War and Peace", "query": "the vicomte says Napoleon would only be great if he had given power back to the king", "expect": "restored it to the rightful king, I should have called him"}
+{"lang": "en", "book": "War and Peace", "query": "a blunt old lady nicknamed the terrible dragon whom all Moscow respects", "expect": "known in society as le terrible dragon, a lady distinguished"}
+{"lang": "en", "book": "War and Peace", "query": "a letter quoting the camel and the needle about how hard it is for the rich", "expect": "easier for a camel to go through the eye of a needle"}
+{"lang": "en", "book": "War and Peace", "query": "the orderly searches the bedding and under the bed for the missing purse", "expect": "turned all the bedding over, looked under the bed"}
+{"lang": "en", "book": "War and Peace", "query": "packs made up for two horses to cross the mountains in retreat", "expect": "fit to cross the Bohemian mountains with"}
+{"lang": "en", "book": "War and Peace", "query": "the eldest princess softens toward Pierre and knits him a scarf", "expect": "began knitting a striped scarf for him"}
+{"lang": "en", "book": "War and Peace", "query": "the Guards travel with their packs on carts and good dinners laid on for the officers", "expect": "their knapsacks conveyed on carts, and the Austrian authorities had provided"}
+{"lang": "en", "book": "War and Peace", "query": "Napoleon in his old blue cloak on a little gray horse watching the hills in the fog", "expect": "sat on his small gray Arab horse a little in front"}
+{"lang": "en", "book": "War and Peace", "query": "the club crowds around the hero general to stare at him like a strange beast", "expect": "as if he were some rare animal"}
+{"lang": "en", "book": "War and Peace", "query": "the mother tells her daughter she has to turn down the proposal", "expect": "Well, all the same, you must refuse him"}
+{"lang": "en", "book": "War and Peace", "query": "a dull flat estate among fir and birch woods with a newly dug pond", "expect": "lay in a flat uninteresting part of the country among fields"}
+{"lang": "en", "book": "War and Peace", "query": "Napoleon pins a medal on an ordinary Russian soldier to please his ally", "expect": "the small white hand holding the Order touched one of"}
+{"lang": "en", "book": "War and Peace", "query": "the countess at her evening prayer wonders whether her bed will be her grave", "expect": "Can it be that this couch will be my grave?"}
+{"lang": "en", "book": "War and Peace", "query": "Princess Marya writes to comfort a friend whose brother died in the Turkish war", "expect": "in mourning for her own brother, killed in Turkey"}
+{"lang": "en", "book": "War and Peace", "query": "the son asks whether he must give up love and honor to marry for money", "expect": "would you expect me to sacrifice my feelings and my honor"}
+{"lang": "en", "book": "War and Peace", "query": "Boris resolves to propose to the heiress before a rival gets her estates", "expect": "with the firm intention of proposing. Julie met him"}
+{"lang": "en", "book": "War and Peace", "query": "a gypsy girl brings out a sable cloak for the girl to be carried off in", "expect": "pale-faced gypsy girl with glittering black eyes and curly"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "Mr Bennet walks out tired of his wife's excitement over the news", "expect": "fatigued with the raptures of his wife"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "Charlotte says Darcy is less pleasant to listen to than his friend", "expect": "Mr. Darcy is not so well worth listening to as his friend"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "a servant arrives with a note for the eldest daughter from Netherfield", "expect": "the entrance of the footman with a note for Miss Bennet"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "the mother flatters the host about his room and the view of the garden walk", "expect": "a charming prospect over that gravel walk"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "the sisters are charming until the men come in and Jane is forgotten", "expect": "But when the gentlemen entered, Jane was no longer the first object"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "the clergyman admires the house and furniture as if they were already his", "expect": "the mortifying supposition of his viewing it all as his own"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "the handsome officer outshines the rest and the stuffy uncle smelling of wine", "expect": "breathing port wine, who followed them into the room"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "the bookish sister agrees to go to the ball as long as she keeps her mornings", "expect": "While I can have my mornings to myself"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "Elizabeth watches her cousin introduce himself to Darcy with a solemn bow", "expect": "Her cousin prefaced his speech with a solemn bow"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "the suitor refuses to believe her no and thinks she is just being modest", "expect": "your refusal of my addresses is merely words of course"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "Jane still hopes the young man will come back to his house in the country", "expect": "that Bingley would return to Netherfield and answer every wish"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "a letter from his sister ends all of Jane's hopes", "expect": "Hope was over, entirely over; and when Jane could attend"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "Elizabeth promises her aunt she will be careful and not rush into anything", "expect": "I will not be in a hurry to believe myself"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "visiting her married friend, Elizabeth marvels that she can be happy with that husband", "expect": "rather looked with wonder at her friend that she could have"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "the parson spends his days in the garden or reading at his window", "expect": "either at work in the garden, or in reading and writing"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "her friend guesses he keeps calling because he has fallen for her", "expect": "he must be in love with you, or he would never"}
+{"lang": "en", "book": "Pride and Prejudice", "query": "Elizabeth says her bad opinion of him came from what the officer told her", "expect": "Your character was unfolded in the recital which I received"}
+{"lang": "id-en", "book": "War and Peace", "query": "utusan Rusia berdiri menunduk menghindari tatapan Napoleon yang sedang marah", "expect": "stood with downcast eyes, looking at the movements"}
+{"lang": "id-en", "book": "War and Peace", "query": "Natasha hanya mau menerima kunjungan Pierre setelah peristiwa itu", "expect": "was glad to see only one person, Pierre"}
+{"lang": "id-en", "book": "War and Peace", "query": "guru Prancis menyarankan sang putri menulis surat kepada gubernur tentang bahaya perang", "expect": "send a letter by Alpátych to the Provincial Governor at Smolénsk"}
+{"lang": "id-en", "book": "War and Peace", "query": "sang putri hanya menyuruh kepala desa membagikan gandum kepada para petani", "expect": "I only told Dron to let them have the grain"}
+{"lang": "id-en", "book": "War and Peace", "query": "arak-arakan gereja dengan ikon Bunda Maria naik bukit sebelum pertempuran", "expect": "A church procession was coming up the hill from Borodinó"}
+{"lang": "id-en", "book": "War and Peace", "query": "Pierre di baterai melihat perwira tergeletak di atas tembok tanah", "expect": "the senior officer lying on the earth wall with his back"}
+{"lang": "id-en", "book": "War and Peace", "query": "istri Pierre punya dua kekasih dan harus menjaga keduanya tanpa menyinggung", "expect": "how to preserve her intimacy with both without offending either"}
+{"lang": "id-en", "book": "War and Peace", "query": "Pierre keluar diam-diam lewat tangga belakang seperti burung unta menyembunyikan kepala", "expect": "like an ostrich which hides its head in a bush"}
+{"lang": "id-en", "book": "War and Peace", "query": "perwira Prancis merasa berutang nyawa dan tidak memaksa menanyakan nama", "expect": "I owe you my life. That is enough for me"}
+{"lang": "id-en", "book": "War and Peace", "query": "orang yang ikut dalam peristiwa sejarah tidak pernah memahami maknanya", "expect": "he who plays a part in an historic event never understands"}
+{"lang": "id-en", "book": "War and Peace", "query": "kedua perempuan berhenti menangis dulu sebelum masuk menemui pangeran yang terluka", "expect": "till they had left off crying and were able to go"}
+{"lang": "id-en", "book": "War and Peace", "query": "tawanan yang sakit duduk tanpa alas kaki ketika semua siap berangkat", "expect": "The sick soldier, Sokolóv, pale and thin with dark shadows"}
+{"lang": "id-en", "book": "War and Peace", "query": "Dolokhov membawa seragam Prancis untuk menyusup ke perkemahan musuh", "expect": "I have two French uniforms in it"}
+{"lang": "id-en", "book": "War and Peace", "query": "panglima tua itu menulis surat kepada putrinya, membaca novel, dan bercanda dengan perwira", "expect": "He wrote letters to his daughters and to Madame de Staël"}
+{"lang": "id-en", "book": "War and Peace", "query": "Pierre menunda kepergiannya dan meminta maaf kepada pelayannya karena merepotkan", "expect": "You must forgive the trouble I have put you to"}
+{"lang": "id-en", "book": "War and Peace", "query": "dalam rumah tangga mereka sang istri segera memenuhi setiap keinginan suaminya", "expect": "He had only to express a wish and Natásha would jump up"}
+{"lang": "id-en", "book": "War and Peace", "query": "teori pemindahan kehendak rakyat kepada tokoh sejarah tidak terbukti", "expect": "an hypothesis unconfirmed by the experience of history"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "Darcy menulis bahwa Wickham mengincar warisan adiknya dan ingin membalas dendam", "expect": "the hope of revenging himself on me, was a strong inducement"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "nyonya bangsawan menggurui cara mengepak gaun yang benar sebelum perjalanan pulang", "expect": "the necessity of placing gowns in the only right way"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "kakak beradik sepakat tidak membongkar kesalahan perwira itu agar ia tidak putus asa", "expect": "We must not make him desperate"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "setelah resimen pergi ibu dan adiknya terus mengeluh semuanya membosankan", "expect": "whose constant repinings at the dullness of everything around them"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "tukang kebun terkejut melihat tuannya muncul saat para tamu berkeliling rumah", "expect": "on beholding his master, must immediately have told it"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "ia masih ingat tanggal terakhir mereka berdansa bersama bulan November", "expect": "We have not met since the 26th of November"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "surat kakaknya mengabarkan adik mereka kabur tengah malam bersama perwira", "expect": "They were off Saturday night about twelve, as is conjectured"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "Elizabeth menyesal adiknya tidak pernah diberi tahu watak asli perwira itu", "expect": "But does Lydia know nothing of this?"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "keluarga makin putus asa karena tak ada kabar kalau mereka pergi ke Skotlandia", "expect": "if they had gone to Scotland, which she had never before"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "Elizabeth mengambil surat dari meja tulis ayahnya lalu membacakannya kepada ibunya", "expect": "Elizabeth took the letter from his writing table, and they went"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "pengantin baru itu menawarkan mencarikan suami untuk kakak-kakaknya sebelum musim dingin", "expect": "I shall get husbands for them before the winter is over"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "perwira itu bertanya apakah pengurus rumah tua masih ingat dan menyayanginya", "expect": "Poor Reynolds, she was always very fond of me"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "ia kesal mengapa lelaki itu datang hanya untuk diam dan bersikap dingin", "expect": "if he came only to be silent, grave, and indifferent"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "sang kakak merasa dirinya makhluk paling beruntung dan berharap adiknya bahagia", "expect": "I am certainly the most fortunate creature that ever existed"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "ayahnya menerima surat yang memberi selamat atas penaklukan penting putrinya", "expect": "Let me congratulate you on a very important conquest"}
+{"lang": "id-en", "book": "Pride and Prejudice", "query": "malam yang tenang ketika pasangan yang sudah bertunangan tertawa dan yang belum diam saja", "expect": "The acknowledged lovers talked and laughed, the unacknowledged were silent"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "senja di dataran tinggi Sipirok ketika orang kampung pulang dari kebun kopi", "expect": "orang-orang kampung yang sedang di perjalanan kembali dari kebun kopi"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "pemuda itu terkejut mendengar azan isya dan menanyakan keadaan ibu yang sakit", "expect": "sudah pukul setengah delapan rupanya,\" kata orang muda itu"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "anak gadis menyelimuti ibunya yang sakit dan berpesan supaya jangan bangun", "expect": "Setelah anak gadis itu menyelimuti ibunya dan mengatur apa yang perlu"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "perjalanan malam di jalan besar keluar kota menuju arah utara", "expect": "jalan besar yang menuju ke luar kota Sipirok"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "suami istri bercanda tentang siapa yang lebih sayang kepada anak mereka", "expect": "ibu lebih menyayangi anaknya daripada bapak"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "kecantikan gadis kecil itu diumpamakan bunga yang belum mekar", "expect": "bila bunga yang kuncup itu sudah kembang"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "dua anak muda menyiangi sawah bersama sambil membicarakan perempuan yang lebih lemah", "expect": "Dengan rajinnya ia terus menyiangi sawah itu"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "upah sehari buruh hanya puluhan sen padahal harus memberi makan anak istri", "expect": "delapan puluh sen, kadang-kadang serupiah. Perempuan itu pun"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "dongeng raja tamak yang ingin menguasai seluruh dunia seorang diri", "expect": "Alangkah baiknya aku sendiri yang memerintahkan bumi ini"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "malaikat mengabarkan hukuman bahwa besok raja itu tidak akan melihat matahari lagi", "expect": "esok engkau tiada akan melihat matahari, terbit lagi"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "ayah Mariamin anak tunggal orang kaya yang dimanjakan sejak kecil", "expect": "Orang tua Sutan Baringin masuk golongan orang yang kaya"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "gadis yang menolak cepat kawin karena ingin bekerja menghidupi ibunya", "expect": "kalau ibu tiada kuat bekerja lagi, biarlah saya sendiri makan gaji"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "ibu miskin menyerahkan bayinya kepada orang kaya yang tidak punya anak", "expect": "memberikan anaknya itu kepada seorang kaya"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "istri pilihan ibunya itu perempuan baik, setia, dan sabar", "expect": "menunjukkan kebangsawanannya, artinya setia dan penyabar"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "pengarang prihatin perkawinan di kalangan bangsanya rusak karena mudahnya bercerai", "expect": "Kesentosaan dan kenikmatan perkawinan di antara bangsaku terancam oleh pengaruh talak"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "malam dingin berangin dengan hujan gerimis dan kilat menjelang badai", "expect": "Malam itu amat dingin, karena angin amat kencang"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "anak laki-laki memanggil temannya dari bawah rumah supaya cepat berangkat sekolah", "expect": "Ini sudah hampir masuk sekolah, kawan-kawan sudah dahulu"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "sahabat yang sudah dianggap kakak kandung sendiri dan sering berkirim surat", "expect": "Sutan Baringin itu jadi kakak kandung bagi dia"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "anak perempuan berlari pulang dan langsung mencari ayahnya karena lapar", "expect": "Di manakah ayah? Aku sudah lapar!"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "surat adik kepada kakaknya agar tidak bertengkar soal harta warisan", "expect": "Apalah gunanya kita berselisih karena harta peninggalan nenek kita"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "ibu melarang anak kecilnya memukul kupu-kupu yang hinggap di bunga", "expect": "Kupu-kupu itu hinggap pada sekuntum bunga melati"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "suami keras kepala yang sakit akhirnya luluh melihat istrinya menangis", "expect": "hancurlah hati laki-laki yang keras kepala itu"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "janda yang sabar memikul beban berat setelah suami meninggal dan harta habis", "expect": "Harta habis, bangsa pun hilang. Akan tetapi si ibu itu"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "ibu tidak mau memaksa karena yang menjalani pernikahan adalah anak sendiri", "expect": "yang kawin itu si anak, bukan orang tuanya"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "pemuda di perantauan menulis surat menyuruh kekasihnya bersiap-siap menyusul", "expect": "Kepada Mariamin ia menulis pula sepucuk surat akan menyuruh dia berkemas"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "penjelasan tentang marga-marga Batak yang paling banyak di daerah itu", "expect": "di luhak Sipirok, Siregar dan Harahaplah yang terbanyak"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "malam di perkebunan tembakau setelah bunyi gamelan para kuli dari Jawa berhenti", "expect": "Bunyi gamelan yang dipalu pekerja-pekerja dari Jawa itu pun telah diam"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "penumpang menyuruh kusir kereta kuda berhenti di sebuah sungai", "expect": "setelah mereka itu sampai di Sungai Rengas"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "surat perpisahan yang pasrah pada takdir dan meminta melupakan janji lama", "expect": "kita lupakanlah sekalian angan-angan dan janji kita yang dahulu itu"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "utusan menyampaikan maksud lamaran setelah makan bersama keluarga gadis", "expect": "Baginda Diatas pun membuka tutur, yakni mengatakan maksud kedatangan"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "janda bersedih di dekat makam suaminya karena hidup miskin bersama anak-anak", "expect": "Kini tinggallah ia anak-beranak dalam kemiskinan"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "gadis itu dinikahkan dengan lelaki yang sama sekali belum dikenalnya", "expect": "Mereka itu pun kawin dengan tiada kenalmengenal"}
+{"lang": "id", "book": "Azab dan Sengsara", "query": "suami yang cemburu membenci istrinya karena tamu datang saat ia bekerja", "expect": "datang ke rumahnya, tatkala ia ada di kantor"}

@@ -1,0 +1,5 @@
+# For the Colab VM running scripts/colab_embed_job.py only, not a production image.
+# onnxruntime-gpu 1.32.0 matched TEI q4 on a T4 at cosine min 0.99946 (#255).
+onnxruntime-gpu==1.32.0
+tokenizers==0.23.3
+numpy==2.5.5
