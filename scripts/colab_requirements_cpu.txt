@@ -1,0 +1,5 @@
+# For running scripts/colab_embed_job.py on a CPU host (laptop or Colab CPU), not a production image.
+# onnxruntime 1.22.0 is the build TEI 1.9 bundles, so its vectors equal TEI's.
+onnxruntime==1.22.0
+tokenizers==0.23.3
+numpy==2.5.5
