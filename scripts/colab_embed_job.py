@@ -146,4 +146,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # `colab exec -f` runs this in the Jupyter kernel, which shows any SystemExit as an error
+    # and still exits 0, so the runner reads the last stdout line; exit only to signal a failure.
+    code = main()
+    if code:
+        sys.exit(code)
