@@ -1916,8 +1916,18 @@ def init_error_tracking(transport=None) -> bool:
     sentry_sdk.init(
         dsn=dsn,
         environment=env("APP_ENV", "development"),
-        send_default_pii=False,
-        include_local_variables=False,
+        # sentry-sdk 3 collects user info, headers and gen_ai prompts (book text) unless each is switched off.
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "off"}},
+            "http_bodies": [],
+            "url_query_params": {"mode": "off"},
+            "gen_ai": {"inputs": False, "outputs": False},
+            "database_query_data": False,
+            "queues": False,
+            "stack_frame_variables": False,
+        },
         max_request_body_size="never",
         integrations=[LoggingIntegration(level=None, event_level=None)],
         before_breadcrumb=lambda _crumb, _hint: None,

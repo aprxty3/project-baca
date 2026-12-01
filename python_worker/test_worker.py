@@ -1820,6 +1820,18 @@ class ErrorTrackingTest(unittest.TestCase):
             self.assertFalse(worker.init_error_tracking())
         worker.report_job_failure("job-1", RuntimeError("nothing to send"))
 
+    def test_sentry_collects_no_user_prompt_or_variable_data(self):
+        import sentry_sdk
+
+        with mock.patch.dict("os.environ", {"SENTRY_DSN": "https://key@sentry.invalid/1"}):
+            self.assertTrue(worker.init_error_tracking(transport=mock.Mock()))
+        collected = sentry_sdk.get_client().options["data_collection"]
+        self.assertFalse(collected["user_info"])
+        self.assertEqual(collected["gen_ai"], {"inputs": False, "outputs": False})
+        self.assertFalse(collected["stack_frame_variables"])
+        self.assertEqual(collected["http_bodies"], [])
+        self.assertEqual(collected["http_headers"]["request"]["mode"], "off")
+
     def test_a_failed_job_carries_its_id_and_no_book_text(self):
         import json
         import logging
