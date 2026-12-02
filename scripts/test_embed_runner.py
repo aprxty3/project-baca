@@ -10,6 +10,8 @@ import io
 import json
 import logging
 import os
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -621,6 +623,35 @@ class DeadManTest(RunnerTestCase):
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.assertEqual(self.tick()[0], 0)
         self.assertEqual(self.pings(), [])
+
+
+class KilledRunnerTest(RunnerTestCase):
+    def test_a_runner_killed_mid_job_leaves_the_book_for_the_next_tick(self):
+        self.scenario["progress"] = {"lines": 600, "every": 0.05}
+        (self.tmp / "scenario.json").write_text(json.dumps(self.scenario))
+        proc = subprocess.Popen([sys.executable, str(Path(runner.__file__))], env=self.env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
+        deadline = time.monotonic() + 30
+        while not any("-f" in c["args"] for c in self.calls("exec")):
+            self.assertLess(time.monotonic(), deadline, "the job never started")
+            time.sleep(0.1)
+        # The host dies: the runner and its colab child go at once, nothing unwinds.
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=10)
+        self.assertEqual(self.api.released(), [], "a killed runner releases nothing")
+        orphan = self.calls("new")[0]["args"][1]
+
+        # Once the lease runs out the server hands the same book to the next tick.
+        del self.scenario["progress"]
+        self.scenario["sessions"] = f"[{orphan}] https://x | Hardware: A100 | Shape: STANDARD | Variant: GPU"
+        self.api.answers["leases"] = [(200, lease(1)), (204, None)]
+        code, log = self.tick()
+        self.assertEqual(code, 0, log)
+        leased = [r for r in self.api.requests if r["route"] == "leases"]
+        self.assertEqual(len(leased), 3)
+        self.assertEqual(self.api.released(), [{}])
+        self.assertIn(orphan, self.stopped(), "the dead tick's session is stopped")
 
 
 class JobResultTest(unittest.TestCase):
