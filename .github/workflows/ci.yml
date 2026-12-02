@@ -137,6 +137,8 @@ jobs:
         run: make test-load-stress
       - name: Worker unit and live tests
         run: make worker-test worker-test-live
+      - name: Embedding runner and Colab job unit tests
+        run: make runner-test
 
   web:
     name: Release bundle and browser tests
