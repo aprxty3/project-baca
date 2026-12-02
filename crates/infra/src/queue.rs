@@ -1,6 +1,7 @@
 //! Redis Streams ingestion queue and per-job status hashes.
 //!
-//! Message fields: `book_id`, `storage_path`, `job_id`, `timestamp`.
+//! Message fields: `book_id`, `storage_path`, `job_id`, `timestamp`, and
+//! `embed=local` on a job that must embed its passages on the server.
 //! Job hashes expire after 7 days.
 
 use crate::RedisConn;
@@ -43,13 +44,20 @@ fn entry_fields<'a>(
     ]
 }
 
-/// `XADD` of one job onto the capped ingestion stream.
-fn ingestion_entry(book_id: &str, storage_path: &str, job_id: &str, timestamp: &str) -> redis::Cmd {
+/// `XADD` of one job onto the capped ingestion stream, with `extra` fields.
+fn ingestion_entry(
+    book_id: &str,
+    storage_path: &str,
+    job_id: &str,
+    timestamp: &str,
+    extra: &[(&str, &str)],
+) -> redis::Cmd {
     let mut cmd = redis::cmd("XADD");
     cmd.arg(INGESTION_STREAM)
         .arg(StreamMaxlen::Approx(STREAM_MAXLEN))
         .arg("*")
-        .arg(&entry_fields(book_id, storage_path, job_id, timestamp));
+        .arg(&entry_fields(book_id, storage_path, job_id, timestamp))
+        .arg(extra);
     cmd
 }
 
@@ -70,10 +78,29 @@ pub async fn publish_ingestion_job(
     book_id: Uuid,
     storage_path: &str,
 ) -> Result<String, AppError> {
+    publish_job(conn, book_id, storage_path, &[]).await
+}
+
+/// Publishes the fallback job of a book waiting for the runner: the worker
+/// embeds its passages itself, whatever its `EMBEDDING_MODE`.
+pub async fn publish_local_embedding_job(
+    conn: &mut RedisConn,
+    book_id: Uuid,
+    storage_path: &str,
+) -> Result<String, AppError> {
+    publish_job(conn, book_id, storage_path, &[("embed", "local")]).await
+}
+
+async fn publish_job(
+    conn: &mut RedisConn,
+    book_id: Uuid,
+    storage_path: &str,
+    extra: &[(&str, &str)],
+) -> Result<String, AppError> {
     let job_id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
 
-    let _: String = ingestion_entry(&book_id.to_string(), storage_path, &job_id, &now)
+    let _: String = ingestion_entry(&book_id.to_string(), storage_path, &job_id, &now, extra)
         .query_async(conn)
         .await
         .map_err(|e| AppError::Internal(format!("Stream publish failed: {e}")))?;
@@ -295,11 +322,12 @@ mod tests {
 
     #[test]
     fn ingestion_entries_trim_the_stream_approximately() {
-        let packed = ingestion_entry("b", "epubs/b.epub", "j", "t").get_packed_command();
+        let packed = ingestion_entry("b", "epubs/b.epub", "j", "t", &[("embed", "local")])
+            .get_packed_command();
         let packed = String::from_utf8_lossy(&packed);
         let words: Vec<&str> = packed
             .split("\r\n")
-            .filter(|w| !w.starts_with(['*', '$']))
+            .filter(|w| !w.is_empty() && !w.starts_with(['*', '$']))
             .collect();
         assert_eq!(
             &words[..5],
@@ -307,5 +335,6 @@ mod tests {
             "{packed:?}"
         );
         assert!(words.contains(&"epubs/b.epub"));
+        assert_eq!(&words[words.len() - 2..], &["embed", "local"]);
     }
 }

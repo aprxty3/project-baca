@@ -256,6 +256,7 @@ services:
       S3_BUCKET_COVERS: ${S3_BUCKET_COVERS:-baca-covers}
       EMBEDDING_URL: http://embedder:80
       EMBEDDING_MODE: ${EMBEDDING_MODE:-local}
+      EMBED_FALLBACK_AFTER_MIN: ${EMBED_FALLBACK_AFTER_MIN:-360}
       # Cards and recaps at ingestion; the server never calls Claude.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set the Anthropic API key}
       APP_ENV: production

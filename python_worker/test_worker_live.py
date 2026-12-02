@@ -86,6 +86,8 @@ def probe_settings(**overrides) -> worker.Settings:
         stream=f"stream:probe:{tag}",
         dlq_stream=f"stream:probe:{tag}:dlq",
         group=f"probe-{tag}",
+        # The sweep reads the whole database; only the fallback tests turn it on.
+        fallback_after_min=0,
     )
     values.update(overrides)
     return worker.Settings(**values)
@@ -271,6 +273,11 @@ class IngestionProbe:
             self.settings.stream,
             {"book_id": self.book_id, "storage_path": "p", "job_id": job_id, **fields},
         )
+        self.work(embed)
+        return job_id
+
+    def work(self, embed=None) -> None:
+        """Lets the worker take the next entry of the probe stream."""
         minio = mock.Mock()
         minio.get_object.return_value = io.BytesIO(make_epub(self.chapters))
         minio.get_object.return_value.release_conn = lambda: None
@@ -282,7 +289,6 @@ class IngestionProbe:
              mock.patch.object(worker, "make_llm"), \
              mock.patch.object(worker, "summarize_chapters", side_effect=lambda *a: ([{}] * len(a[3]), {})):
             worker.run(once=True, settings=self.settings)
-        return job_id
 
     def close(self) -> None:
         self.cur.execute("DELETE FROM books WHERE id = %s", (self.book_id,))
@@ -348,6 +354,79 @@ class ColabModeLiveTest(unittest.TestCase):
         self.assertTrue(any("2 chunks already embedded" in line for line in logs.output), logs.output)
         self.assertEqual(self.probe.query("SELECT status FROM books WHERE id = %s"), [["published"]])
         self.assertEqual(self.probe.client.hget(f"job:{job_id}", "status"), "published")
+
+
+@unittest.skipUnless(services_up() and database_up(), "live Redis and Postgres required")
+class FallbackLiveTest(unittest.TestCase):
+    """A book the runner never brought its vectors for is embedded by the
+    worker itself: past the deadline, or after three failed leases, but
+    never while a lease holds."""
+
+    def setUp(self):
+        self.probe = IngestionProbe(probe_settings(embedding_mode="colab", fallback_after_min=360))
+        self.probe.run_job(mock.Mock())
+        self.assertEqual(self.probe.query("SELECT state FROM embedding_jobs WHERE book_id = %s"), [["pending"]])
+
+    def tearDown(self):
+        self.probe.close()
+
+    def entries(self) -> list[dict]:
+        return [fields for _, fields in self.probe.client.xrange(self.probe.settings.stream, "-", "+")
+                if fields.get("book_id") == self.probe.book_id and fields.get("embed") == "local"]
+
+    def sweep(self) -> None:
+        with self.assertLogs("ingestion", "INFO"):
+            worker.sweep_embedding_fallback(self.probe.client, self.probe.settings)
+
+    def test_a_book_past_the_deadline_publishes_through_the_local_embedder(self):
+        self.probe.query(
+            "UPDATE embedding_jobs SET created_at = NOW() - interval '7 hours' WHERE book_id = %s RETURNING 1"
+        )
+        self.sweep()
+        self.assertEqual(self.probe.query("SELECT state, lease_id FROM embedding_jobs WHERE book_id = %s"),
+                         [["fallback", None]])
+        [entry] = self.entries()
+        self.probe.jobs.append(entry["job_id"])
+        self.assertEqual(self.probe.client.hget(f"job:{entry['job_id']}", "status"), "queued")
+        self.assertEqual(self.probe.client.hget(f"job:{entry['job_id']}", "book_id"), self.probe.book_id)
+
+        embed = mock.Mock(side_effect=lambda texts, *_: [[1.0] + [0.0] * 767] * len(texts))
+        self.probe.work(embed)
+
+        embed.assert_called()
+        self.assertEqual(self.probe.query("SELECT status FROM books WHERE id = %s"), [["published"]])
+        self.assertEqual(
+            self.probe.query("SELECT count(*), count(embedding) FROM book_chunks WHERE book_id = %s"), [[2, 2]]
+        )
+        self.assertEqual(self.probe.query("SELECT state FROM embedding_jobs WHERE book_id = %s"), [["fallback"]])
+        self.assertEqual(self.probe.client.hget(f"job:{entry['job_id']}", "status"), "published")
+
+    def test_three_failed_leases_fall_back_before_the_deadline(self):
+        self.probe.query("UPDATE embedding_jobs SET attempts = 3 WHERE book_id = %s RETURNING 1")
+        self.sweep()
+        self.assertEqual(self.probe.query("SELECT state FROM embedding_jobs WHERE book_id = %s"), [["fallback"]])
+        self.assertEqual(len(self.entries()), 1)
+        self.probe.jobs.append(self.entries()[0]["job_id"])
+
+    def test_a_live_lease_keeps_the_book_with_the_runner(self):
+        self.probe.query(
+            """UPDATE embedding_jobs SET attempts = 3, created_at = NOW() - interval '7 hours',
+                   lease_id = gen_random_uuid(), leased_until = NOW() + interval '10 minutes'
+               WHERE book_id = %s RETURNING 1"""
+        )
+        worker.sweep_embedding_fallback(self.probe.client, self.probe.settings)
+        self.assertEqual(self.probe.query("SELECT state FROM embedding_jobs WHERE book_id = %s"), [["pending"]])
+        self.assertEqual(self.entries(), [])
+
+    def test_a_lease_that_ran_out_does_not_hold_the_book(self):
+        self.probe.query(
+            """UPDATE embedding_jobs SET created_at = NOW() - interval '7 hours',
+                   lease_id = gen_random_uuid(), leased_until = NOW() - interval '1 minute'
+               WHERE book_id = %s RETURNING 1"""
+        )
+        self.sweep()
+        self.assertEqual(self.probe.query("SELECT state FROM embedding_jobs WHERE book_id = %s"), [["fallback"]])
+        self.probe.jobs.append(self.entries()[0]["job_id"])
 
 
 @unittest.skipUnless(services_up() and database_up(), "live Redis and Postgres required")

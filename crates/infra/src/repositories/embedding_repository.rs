@@ -77,6 +77,57 @@ pub async fn list_unfinished(db: &DatabaseConnection) -> Result<Vec<EmbeddingJob
         .collect())
 }
 
+/// Hands a waiting book to the server's own embedder: its row turns
+/// `fallback` and `queue_local_job(book_id, storage_path)` queues the job
+/// that embeds it, before the commit, so a queue failure leaves the book
+/// waiting. A book the runner holds a live lease on is `Conflict`; one that
+/// does not wait is `NotFound`. Returns the queued job id.
+pub async fn fall_back<F: Future<Output = Result<String, AppError>>>(
+    db: &DatabaseConnection,
+    book_id: Uuid,
+    queue_local_job: impl Fn(Uuid, String) -> F,
+) -> Result<String, AppError> {
+    #[derive(FromQueryResult)]
+    struct Waiting {
+        storage_path: String,
+        leased: bool,
+    }
+    let waiting = r#"
+        SELECT j.storage_path, (j.lease_id IS NOT NULL AND j.leased_until > NOW()) AS leased
+        FROM embedding_jobs j JOIN books b ON b.id = j.book_id
+        WHERE j.book_id = $1 AND j.state = 'pending' AND b.status = 'processing'
+        FOR UPDATE OF j
+    "#;
+    let fallback = r#"
+        UPDATE embedding_jobs SET state = 'fallback', lease_id = NULL, leased_until = NULL, updated_at = NOW()
+        WHERE book_id = $1
+    "#;
+    let txn = db
+        .begin()
+        .await
+        .map_err(failed("Failed to open a fallback"))?;
+    let row = Waiting::find_by_statement(statement(waiting, [book_id.into()]))
+        .one(&txn)
+        .await
+        .map_err(failed("Failed to read the embedding job"))?
+        .ok_or_else(|| {
+            AppError::NotFound("This book does not wait for passage vectors".to_string())
+        })?;
+    if row.leased {
+        return Err(AppError::Conflict(
+            "The runner is embedding this book; try again once its lease ends".to_string(),
+        ));
+    }
+    txn.execute_raw(statement(fallback, [book_id.into()]))
+        .await
+        .map_err(failed("Failed to mark the fallback"))?;
+    let job_id = queue_local_job(book_id, row.storage_path).await?;
+    txn.commit()
+        .await
+        .map_err(failed("Failed to commit a fallback"))?;
+    Ok(job_id)
+}
+
 /// Books a runner could lease now, and how long the oldest has waited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromQueryResult)]
 pub struct PendingSummary {

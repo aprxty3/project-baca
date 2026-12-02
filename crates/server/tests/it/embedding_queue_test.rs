@@ -511,3 +511,62 @@ async fn imports_sharing_digests_in_opposite_orders_do_not_deadlock() {
     );
     harness.cleanup().await;
 }
+
+/// A book handed to the fallback is the worker's: the runner's late lease
+/// is gone, its late import completes and queues nothing, and a queue that
+/// fails leaves the book waiting as it was.
+#[tokio::test]
+async fn a_late_runner_cannot_undo_the_fallback() {
+    use infra::repositories::embedding_repository::fall_back;
+    let harness = TestHarness::new().await;
+    let db = &harness.state.db;
+    let lease = Uuid::new_v4();
+    let ran_out = chrono::Utc::now() - chrono::Duration::minutes(1);
+    let book_texts = texts(2);
+    let book = waiting_book(
+        &harness,
+        "processing",
+        &book_texts,
+        MAX_ATTEMPTS,
+        Some((lease, ran_out)),
+    )
+    .await;
+
+    let refused = fall_back(db, book, |_, _| async {
+        Err::<String, _>(AppError::ServiceUnavailable { retry_after: 5 })
+    })
+    .await;
+    assert!(matches!(refused, Err(AppError::ServiceUnavailable { .. })));
+    assert_eq!(
+        state_of(db, book).await,
+        "pending",
+        "nothing changes without the job"
+    );
+
+    let job = fall_back(db, book, queued).await.unwrap();
+    assert_eq!(job, format!("job for raw-epubs/{book}.epub"));
+    assert_eq!(state_of(db, book).await, "fallback");
+    assert!(matches!(
+        fall_back(db, book, queued).await,
+        Err(AppError::NotFound(_))
+    ));
+
+    assert!(matches!(
+        extend_lease(db, lease, 1).await,
+        Err(AppError::Conflict(_))
+    ));
+    assert!(matches!(
+        release_lease(db, lease, None, queued).await,
+        Err(AppError::NotFound(_))
+    ));
+    let items: Vec<(String, Vec<f32>)> = book_texts
+        .iter()
+        .map(|t| (common::text_digest(t), unit(1)))
+        .collect();
+    let never =
+        |_: Uuid, _: String| async { panic!("a fallback book is never completed by an import") };
+    let outcome = store_vectors(db, book, MODEL, &items, never).await.unwrap();
+    assert_eq!(outcome.unknown, 0);
+    assert_eq!(state_of(db, book).await, "fallback");
+    harness.cleanup().await;
+}
