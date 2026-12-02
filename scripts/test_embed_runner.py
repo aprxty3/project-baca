@@ -152,7 +152,8 @@ class FakeApi:
                         "leases": [(200, lease(1)), (204, None)],
                         "vectors": [(200, {"updated": 3, "already": 0, "unknown": 0})],
                         "release": [(200, {"complete": True, "remaining": 0, "attempts": 0})],
-                        "heartbeat": [(200, {"leased_until": "2026-12-02T00:30:00Z"})]}
+                        "heartbeat": [(200, {"leased_until": "2026-12-02T00:30:00Z"})],
+                        "check-1": [(200, None)], "fail": [(200, None)]}
         api = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -161,7 +162,11 @@ class FakeApi:
 
             def answer(self):
                 length = int(self.headers.get("Content-Length") or 0)
-                body = json.loads(self.rfile.read(length)) if length else None
+                raw_body = self.rfile.read(length) if length else b""
+                try:
+                    body = json.loads(raw_body) if raw_body else None
+                except ValueError:
+                    body = raw_body.decode()
                 route = self.path.rstrip("/").split("/")[-1]
                 api.requests.append({"method": self.command, "path": self.path, "body": body,
                                      "auth": self.headers.get("Authorization"), "route": route})
@@ -566,6 +571,56 @@ class StallTest(RunnerTestCase):
     def test_a_missing_file_is_not_a_lost_session(self):
         failure = runner.colab_failure("download", 1, "FileNotFoundError: File or directory not found: x")
         self.assertTrue(str(failure).startswith("colab download exit 1"), failure)
+
+
+class DeadManTest(RunnerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env["EMBED_RUNNER_HEARTBEAT_URL"] = self.api.url + "/ping/check-1/"
+
+    def pings(self) -> list[dict]:
+        return [r for r in self.api.requests if r["path"].startswith("/ping/")]
+
+    def test_a_tick_with_nothing_pending_pings_the_check(self):
+        self.api.answers["pending"] = [(200, {"pending_books": 0})]
+        self.assertEqual(self.tick()[0], 0)
+        self.assertEqual([(p["method"], p["path"]) for p in self.pings()], [("GET", "/ping/check-1")])
+
+    def test_a_tick_that_embedded_pings_the_check(self):
+        self.assertEqual(self.tick()[0], 0)
+        self.assertEqual([p["path"] for p in self.pings()], ["/ping/check-1"])
+
+    def test_a_low_balance_reports_failure_with_a_reason(self):
+        self.scenario["usage"] = [USAGE.format(balance="4.20", rate="0.00")]
+        self.assertEqual(self.tick()[0], 1)
+        [ping] = self.pings()
+        self.assertEqual((ping["method"], ping["path"]), ("POST", "/ping/check-1/fail"))
+        self.assertIn("balance 4.20", ping["body"])
+        self.assertNotIn("secret-runner-token", ping["body"])
+
+    def test_a_failed_slice_reports_failure_without_book_text(self):
+        self.scenario["job"] = "fail"
+        self.assertEqual(self.tick()[0], 1)
+        [ping] = self.pings()
+        self.assertTrue(ping["path"].endswith("/fail"))
+        self.assertNotIn("passage", ping["body"])
+        self.assertNotIn("\n", ping["body"])
+
+    def test_an_unreachable_check_leaves_the_exit_code_alone(self):
+        self.api.answers["pending"] = [(200, {"pending_books": 0})]
+        self.env["EMBED_RUNNER_HEARTBEAT_URL"] = "http://127.0.0.1:9/ping"
+        code, log = self.tick()
+        self.assertEqual(code, 0)
+        self.assertIn("dead-man ping failed", log)
+        self.assertNotIn("127.0.0.1:9", log)
+
+    def test_a_tick_that_finds_the_lock_held_does_not_ping(self):
+        lock_path = self.tmp / "run/rotaria-embed-runner.lock"
+        lock_path.parent.mkdir()
+        with open(lock_path, "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.tick()[0], 0)
+        self.assertEqual(self.pings(), [])
 
 
 class JobResultTest(unittest.TestCase):

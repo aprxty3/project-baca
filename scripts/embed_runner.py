@@ -57,6 +57,7 @@ COLAB_CMD_TIMEOUT_S = 300
 COOLDOWN_UNAVAILABLE = dt.timedelta(hours=6)
 COOLDOWN_REJECTED = dt.timedelta(days=7)
 MIN_BUDGET_MIN = 10
+PING_TIMEOUT_S = 10
 IMPORT_MAX = 200
 MISMATCH_CODES = {"CANARY_MISMATCH", "SPOT_CHECK_MISMATCH"}
 SECRET_NAMES = {"EMBED_RUNNER_TOKEN", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET"}
@@ -146,6 +147,7 @@ class Config:
         self.model_dir = Path(env.get("MODEL_DIR") or home / ".cache/rotaria/model")
         runtime = env.get("XDG_RUNTIME_DIR") or "/run/lock"
         self.lock_path = Path(runtime) / "rotaria-embed-runner.lock"
+        self.heartbeat_url = env.get("EMBED_RUNNER_HEARTBEAT_URL", "").strip().rstrip("/")
 
     def child_env(self, extra: dict | None = None) -> dict:
         """Environment for colab and the local job, without the runner's secrets."""
@@ -565,6 +567,7 @@ class Runner:
     def __init__(self, cfg: Config):
         self.cfg, self.api = cfg, Api(cfg)
         self.cooldowns = Cooldowns(cfg.state_dir)
+        self.failure = None
 
     def tick(self) -> int:
         _, pending = self.api.call("GET", "/pending")
@@ -603,6 +606,7 @@ class Runner:
             except (SliceError, ApiError) as error:
                 LOG.error("slice failed: %s", error)
                 self.release(lease, str(error))
+                self.failure = f"slice failed: {error}"
                 failed = True
                 continue
             except BaseException as error:
@@ -644,6 +648,24 @@ class Runner:
                  released.get("complete"), released.get("remaining"))
 
 
+def ping(cfg: Config, failure: str | None) -> None:
+    """Reports the tick to the dead-man check: the URL itself on success,
+    `/fail` with a one-line reason otherwise. A failed ping is only logged;
+    the URL is never, since it is the check's credential."""
+    if not cfg.heartbeat_url:
+        return
+    url, body = cfg.heartbeat_url, None
+    if failure:
+        url, body = url + "/fail", " ".join(failure.split())[:200].encode("utf-8")
+    request = urllib.request.Request(url, data=body, method="POST" if body else "GET",
+                                     headers={"User-Agent": "rotaria-embed-runner"})
+    try:
+        with urllib.request.urlopen(request, timeout=PING_TIMEOUT_S):
+            pass
+    except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as error:
+        LOG.warning("dead-man ping failed: %s", error)
+
+
 def main(env: dict | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
     try:
@@ -655,13 +677,17 @@ def main(env: dict | None = None) -> int:
     if lock is None:
         LOG.info("another tick is running")
         return EXIT_OK
+    tick = Runner(cfg)
     try:
-        return Runner(cfg).tick()
+        code = tick.tick()
+        failure = tick.failure or ("tick failed" if code else None)
     except (TickFailed, ApiError) as error:
         LOG.error("tick failed: %s", error)
-        return EXIT_FAILED
+        code, failure = EXIT_FAILED, str(error)
     finally:
         lock.close()
+    ping(cfg, failure)
+    return code
 
 
 if __name__ == "__main__":
