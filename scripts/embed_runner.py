@@ -380,6 +380,20 @@ class ColabError(BackendError):
         self.output, self.timed_out = output, timed_out
 
 
+def colab_failure(command: str, status: int, output: str) -> ColabError:
+    """A failed colab call, named for how the runner treats it: `stalled`
+    when the job printed nothing for STALL_SECONDS, `session lost` when the
+    VM was reclaimed or the session vanished."""
+    last = output.strip().splitlines()[-1][:200] if output.strip() else ""
+    if "no message from the kernel" in output:
+        reason = "stalled"
+    elif re.search(r"Session '[^']*' not found", output) or "Connection was lost" in output:
+        reason = "session lost"
+    else:
+        reason = f"colab {command} exit {status}"
+    return ColabError(f"{reason}: {last}" if last else reason, output)
+
+
 class Colab:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -393,10 +407,8 @@ class Colab:
                                   env=self.cfg.child_env(env), stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             raise ColabError(f"colab {args[0]} timed out after {timeout:.0f}s", timed_out=True) from None
-        output = done.stdout + done.stderr
         if done.returncode:
-            last = output.strip().splitlines()[-1][:200] if output.strip() else ""
-            raise ColabError(f"colab {args[0]} exit {done.returncode}: {last}", output)
+            raise colab_failure(args[0], done.returncode, done.stdout + done.stderr)
         return done.stdout
 
     def execute(self, session: str, timeout: float, *args: str, code: str | None = None,
@@ -408,7 +420,7 @@ class Colab:
         except subprocess.TimeoutExpired:
             raise ColabError(f"colab exec timed out after {timeout:.0f}s", timed_out=True) from None
         if status:
-            raise ColabError(f"colab exec exit {status}", "\n".join(lines[-5:]))
+            raise colab_failure("exec", status, "\n".join(lines[-5:]))
         return lines
 
     def usage(self) -> tuple[float, float]:

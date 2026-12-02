@@ -97,6 +97,14 @@ else:
     work = vm / "content/rotaria"
 
 job = scenario.get("job", "ok")
+if job == "stall":
+    # What `colab exec --timeout N` prints when the job stays silent N seconds.
+    print("TimeoutError: Timeout waiting for execute_reply: no message from the kernel for 600s. "
+          "Use --timeout to allow longer silences.", file=sys.stderr)
+    sys.exit(1)
+if job == "lost":
+    print("[colab] Session 'rotaria-embed-x' not found.", file=sys.stderr)
+    sys.exit(1)
 progress = scenario.get("progress")
 if progress:
     import time
@@ -534,6 +542,30 @@ class HeartbeatTest(RunnerTestCase):
         self.assertEqual(code, 1)
         self.assertIn("nothing to release", log)
         self.assertEqual(self.api.routes().count("leases"), 2, "the tick goes on to the next slice")
+
+
+class StallTest(RunnerTestCase):
+    def test_a_stalled_job_releases_with_stalled_and_stops_the_session(self):
+        self.scenario["job"] = "stall"
+        code, log = self.tick()
+        self.assertEqual(code, 1)
+        self.assertTrue(self.api.released()[0]["error"].startswith("stalled"), self.api.released())
+        job = next(c for c in self.calls("exec") if "-f" in c["args"])
+        self.assertEqual(job["args"][job["args"].index("--timeout") + 1], str(runner.STALL_SECONDS))
+        self.assertEqual(self.api.routes().count("leases"), 1, "no retry inside the tick")
+        self.assertEqual(self.calls()[-1]["cmd"], "stop")
+
+    def test_a_lost_session_releases_with_session_lost_and_ends_the_tick(self):
+        self.scenario["job"] = "lost"
+        code, _ = self.tick()
+        self.assertEqual(code, 1)
+        self.assertTrue(self.api.released()[0]["error"].startswith("session lost"), self.api.released())
+        self.assertEqual(self.api.routes().count("leases"), 1)
+        self.assertEqual(self.calls()[-1]["cmd"], "stop")
+
+    def test_a_missing_file_is_not_a_lost_session(self):
+        failure = runner.colab_failure("download", 1, "FileNotFoundError: File or directory not found: x")
+        self.assertTrue(str(failure).startswith("colab download exit 1"), failure)
 
 
 class JobResultTest(unittest.TestCase):
