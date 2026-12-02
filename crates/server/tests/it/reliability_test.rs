@@ -248,7 +248,7 @@ fn test_forced_500_and_panic_reach_posthog_without_personal_data() {
         );
         assert_eq!(event.properties()["environment"], "test");
         let dumped = serde_json::to_string(event).unwrap().to_lowercase();
-        for secret in [
+        for fixture in [
             "reader@example.com",
             "reader%40example.com",
             "424242",
@@ -257,7 +257,7 @@ fn test_forced_500_and_panic_reach_posthog_without_personal_data() {
             "crumbcookie",
             "bodypass-77",
         ] {
-            assert!(!dumped.contains(secret), "event holds {secret}: {dumped}");
+            assert!(!dumped.contains(fixture), "event holds {fixture}: {dumped}");
         }
     }
 }
