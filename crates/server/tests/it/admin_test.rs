@@ -1458,3 +1458,93 @@ async fn test_admin_lists_the_embedding_queue_with_stale_leases() {
     assert_eq!(row(idle)["title"], "Cover Probe");
     harness.cleanup().await;
 }
+
+fn admin_post(path: &str, token: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap()
+}
+
+/// A curator hands a waiting book to the server's embedder: one job with
+/// `embed=local` joins the stream and the queue row turns `fallback`; not
+/// while the runner holds a live lease, and not for a book that waits for
+/// nothing.
+#[tokio::test]
+async fn test_curator_embeds_a_waiting_book_on_the_server() {
+    use crate::embedding_queue_test::{state_of, texts, waiting_book};
+    use infra::repositories::embedding_repository::MAX_ATTEMPTS;
+    use redis::AsyncCommands;
+    let harness = TestHarness::new().await;
+    let mut redis = harness
+        .live_only()
+        .await
+        .expect("live Redis required (db-up)");
+    let ctx = seed_users(&harness).await;
+    let logs = LogCapture::start();
+    // Spent attempts keep the waiting book away from any parallel lease.
+    let waiting = waiting_book(&harness, "processing", &texts(2), MAX_ATTEMPTS, None).await;
+    let live = (Uuid::new_v4(), Utc::now() + chrono::Duration::minutes(10));
+    let leased = waiting_book(&harness, "processing", &texts(1), 0, Some(live)).await;
+    let path = |book: Uuid| format!("/api/v1/admin/books/{book}/embed-local");
+
+    let resp = harness
+        .send_request(admin_post(&path(waiting), &ctx.reader_token))
+        .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let (resp, json) = harness
+        .send_json_request(admin_post(&path(Uuid::new_v4()), &ctx.admin_token))
+        .await;
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{json}");
+    let (resp, json) = harness
+        .send_json_request(admin_post(&path(leased), &ctx.admin_token))
+        .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT, "{json}");
+    assert_eq!(state_of(&harness.state.db, leased).await, "pending");
+
+    let before: usize = redis.xlen(infra::INGESTION_STREAM).await.unwrap();
+    let (resp, json) = harness
+        .send_json_request(admin_post(&path(waiting), &ctx.admin_token))
+        .await;
+    assert_eq!(resp.status(), StatusCode::OK, "{json}");
+    let job_id = json["data"]["job_id"].as_str().expect("job id").to_string();
+    let after: usize = redis.xlen(infra::INGESTION_STREAM).await.unwrap();
+    let entries: redis::streams::StreamRangeReply = redis
+        .xrevrange_count(infra::INGESTION_STREAM, "+", "-", 50)
+        .await
+        .unwrap();
+    let entry = entries
+        .ids
+        .iter()
+        .find(|e| e.get::<String>("job_id").as_deref() == Some(job_id.as_str()))
+        .expect("fallback job in the stream");
+    let entry_id = entry.id.clone();
+    let embed = entry.get::<String>("embed");
+    let book = entry.get::<String>("book_id");
+    let status: Option<String> = redis.hget(format!("job:{job_id}"), "status").await.unwrap();
+    let _: () = redis
+        .xdel(infra::INGESTION_STREAM, &[&entry_id])
+        .await
+        .unwrap();
+    let _: () = redis.del(format!("job:{job_id}")).await.unwrap();
+
+    assert_eq!(after, before + 1);
+    assert_eq!(embed.as_deref(), Some("local"));
+    assert_eq!(book, Some(waiting.to_string()));
+    assert_eq!(status.as_deref(), Some("queued"));
+    assert_eq!(state_of(&harness.state.db, waiting).await, "fallback");
+    let line = assert_admin_event(&logs, "admin.embedding.fallback", &ctx);
+    assert_eq!(line["fields"]["book_id"], waiting.to_string());
+
+    let (resp, _) = harness
+        .send_json_request(admin_post(&path(waiting), &ctx.admin_token))
+        .await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::NOT_FOUND,
+        "a book already handed over is not queued twice"
+    );
+    harness.cleanup().await;
+}

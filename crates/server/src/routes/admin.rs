@@ -13,19 +13,20 @@ use axum::{
     routing::{delete, get, patch, post},
 };
 use domain::BookStatus;
-use infra::repositories::embedding_repository::list_unfinished;
+use infra::repositories::embedding_repository::{fall_back, list_unfinished};
 use infra::{
-    book_titles, chapter_dropoff, dismiss_dlq_entry, dlq_length, entities::books, get_book_by_id,
-    get_book_for_admin, get_book_status, get_job_status, is_fully_ingested, list_books_for_admin,
-    list_dlq_entries, publish_ingestion_job, replay_dlq_entry, set_book_status,
+    REDIS_RETRY_AFTER_SECS, book_titles, chapter_dropoff, dismiss_dlq_entry, dlq_length,
+    entities::books, get_book_by_id, get_book_for_admin, get_book_status, get_job_status,
+    is_fully_ingested, list_books_for_admin, list_dlq_entries, publish_ingestion_job,
+    publish_local_embedding_job, replay_dlq_entry, set_book_status,
 };
 use sea_orm::ActiveModelTrait;
 use sea_orm::Set;
 use serde::Deserialize;
 use shared::{
     AdminBookPatchRequest, AdminBookRowDto, ApiResponse, AppError, DlqPageDto,
-    DlqReplayResponseDto, DropOffPointDto, EmbeddingJobDto, JobStatusDto, MAX_EPUB_BYTES,
-    UploadBookResponseDto,
+    DlqReplayResponseDto, DropOffPointDto, EmbedLocalResponseDto, EmbeddingJobDto, JobStatusDto,
+    MAX_EPUB_BYTES, UploadBookResponseDto,
 };
 use std::str::FromStr;
 use std::sync::Arc;
@@ -60,6 +61,7 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
         .route("/dlq/{entry_id}/replay", post(replay_dlq))
         .route("/analytics/drop-off", get(dropoff_analytics))
         .route("/embedding-jobs", get(list_embedding_jobs))
+        .route("/books/{book_id}/embed-local", post(embed_locally))
 }
 
 /// Filters for the curator catalog.
@@ -586,4 +588,55 @@ pub async fn list_embedding_jobs(
     require_admin(&state, &auth_user).await.map_err(HttpError)?;
     let jobs = list_unfinished(&state.db).await.map_err(HttpError)?;
     Ok((StatusCode::OK, Json(ApiResponse::success(jobs))))
+}
+
+/// Embeds a waiting book on the server now instead of after the fallback
+/// deadline, for when Colab is plainly out of reach.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/books/{book_id}/embed-local",
+    params(("book_id" = Uuid, Path, description = "Book waiting for passage vectors")),
+    responses(
+        (status = 200, description = "Fallback job queued", body = EmbedLocalResponseDto),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin role required"),
+        (status = 404, description = "The book does not wait for passage vectors"),
+        (status = 409, description = "The runner holds a live lease on the book"),
+        (status = 503, description = "Queue unavailable; nothing changed")
+    ),
+    security(("BearerAuth" = [])),
+    tag = "Administration"
+)]
+pub async fn embed_locally(
+    State(state): State<Arc<AppState>>,
+    auth_user: AuthUser,
+    Path(book_id): Path<Uuid>,
+) -> Result<impl IntoResponse, HttpError> {
+    require_admin(&state, &auth_user).await.map_err(HttpError)?;
+    let queue = |book: Uuid, path: String| {
+        let state = state.clone();
+        async move {
+            let published = match state.get_redis_conn().await {
+                Ok(mut redis) => publish_local_embedding_job(&mut redis, book, &path).await,
+                Err(e) => Err(e),
+            };
+            published.map_err(|e| {
+                tracing::error!(target: "server::admin", error = %e, %book, "Fallback job not queued");
+                AppError::ServiceUnavailable {
+                    retry_after: REDIS_RETRY_AFTER_SECS,
+                }
+            })
+        }
+    };
+    let job_id = fall_back(&state.db, book_id, queue)
+        .await
+        .map_err(HttpError)?;
+    tracing::info!(target: "server::admin", event = "admin.embedding.fallback", admin_id = %auth_user.id, %book_id, %job_id, "Waiting book handed to the server's embedder");
+    Ok((
+        StatusCode::OK,
+        Json(ApiResponse::success(EmbedLocalResponseDto {
+            book_id,
+            job_id,
+        })),
+    ))
 }

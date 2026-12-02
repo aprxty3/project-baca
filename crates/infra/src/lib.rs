@@ -23,7 +23,8 @@ pub use pool::{
 };
 pub use queue::{
     INGESTION_DLQ_STREAM, INGESTION_GROUP, INGESTION_STREAM, dismiss_dlq_entry, dlq_length,
-    get_job_status, list_dlq_entries, publish_ingestion_job, replay_dlq_entry,
+    get_job_status, list_dlq_entries, publish_ingestion_job, publish_local_embedding_job,
+    replay_dlq_entry,
 };
 pub use repositories::{
     badge_repository::{list_badges, list_user_badges, seed_default_badges_if_empty},

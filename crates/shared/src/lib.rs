@@ -965,6 +965,14 @@ pub struct EmbeddingJobDto {
     pub stale: bool,
 }
 
+/// A waiting book handed to the server's embedder by a curator.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EmbedLocalResponseDto {
+    pub book_id: Uuid,
+    pub job_id: String,
+}
+
 // Embedding runner DTOs (internal routes, outside the OpenAPI document)
 
 /// Work the runner could take now; its watcher reads this every tick.

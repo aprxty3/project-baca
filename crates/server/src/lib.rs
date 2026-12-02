@@ -107,6 +107,7 @@ impl AppState {
         routes::admin::replay_dlq,
         routes::admin::dismiss_dlq,
         routes::admin::list_embedding_jobs,
+        routes::admin::embed_locally,
     ),
     components(
         schemas(
@@ -155,7 +156,8 @@ impl AppState {
             DlqPageDto,
             DlqReplayResponseDto,
             DropOffPointDto,
-            EmbeddingJobDto
+            EmbeddingJobDto,
+            EmbedLocalResponseDto
         )
     ),
     modifiers(&SecurityAddon, &ErrorResponsesAddon),
