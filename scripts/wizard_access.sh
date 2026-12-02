@@ -75,7 +75,8 @@ step "Access controls > Service credentials > Service Tokens > Create Service To
 step "Name rotaria-app; Service Token Duration 1 year; Generate token."
 step "Copy Client ID and Client Secret into the password manager (entry 'rotaria-app Access'): the secret is shown once."
 ask_until CF_ACCESS_CLIENT_ID "Client ID (ends in .access):" '^[0-9a-f]+\.access$' 1
-ask_until CF_ACCESS_CLIENT_SECRET "Client Secret:" '^[0-9a-f]{64}$' 1
+# Newer tokens carry a cfast_ prefix; older ones are 64 hex characters.
+ask_until CF_ACCESS_CLIENT_SECRET "Client Secret (cfast_... or 64 hex):" '^(cfast_[A-Za-z0-9_-]{32,}|[0-9a-f]{64})$' 1
 write_env CF_ACCESS_CLIENT_ID "$CF_ACCESS_CLIENT_ID"
 write_env CF_ACCESS_CLIENT_SECRET "$CF_ACCESS_CLIENT_SECRET"
 dry || chmod 600 "$ENV_FILE"

@@ -61,12 +61,15 @@ open_url() {
   local url="$1"
   printf '  %sopen%s %s\n' "$GREEN" "$RESET" "$url"
   dry && return 0
-  { if   command -v wslview      >/dev/null 2>&1; then wslview "$url"
-    elif command -v explorer.exe >/dev/null 2>&1; then explorer.exe "$url"
-    elif command -v xdg-open     >/dev/null 2>&1; then xdg-open "$url"
-    elif command -v open         >/dev/null 2>&1; then open "$url"
-    else warn "no browser opener; visit it manually: $url"; fi
-  } >/dev/null 2>&1 || warn "could not open a browser; visit it manually: $url"
+  local opener
+  for opener in wslview explorer.exe xdg-open open; do
+    command -v "$opener" >/dev/null 2>&1 && break
+    opener=""
+  done
+  if [[ -z $opener ]]; then warn "no browser opener; visit it manually: $url"; return 0; fi
+  # Detached: an opener that starts a new browser window would otherwise block until it closes.
+  "$opener" "$url" </dev/null >/dev/null 2>&1 &
+  disown
 }
 
 pause() {
