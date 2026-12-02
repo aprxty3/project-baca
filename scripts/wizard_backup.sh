@@ -18,15 +18,6 @@ APP_BUCKET=baca-epubs
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-# age from the host, else from the release backup image (Dockerfile.backup).
-age_run() {
-  local tool=$1; shift
-  if command -v "$tool" >/dev/null 2>&1; then "$tool" "$@"; return; fi
-  local version; version=$(_existing ROTARIA_VERSION || true)
-  docker run --rm -i --user "$(id -u):$(id -g)" -v "$WORK:$WORK" --entrypoint "$tool" \
-    "ghcr.io/aprxty3/project-baca/backup:${version:?ROTARIA_VERSION missing in $ENV_FILE}" "$@"
-}
-
 copy_to_clipboard() {
   if command -v wl-copy >/dev/null 2>&1; then wl-copy
   elif command -v xclip >/dev/null 2>&1; then xclip -selection clipboard
@@ -97,19 +88,28 @@ fi
 pause
 
 stage "R2 API token for $BUCKET only"
-open_url "https://dash.cloudflare.com/?to=/:account/r2/api-tokens"
-step "Create Account API token; name rotaria-backup."
-step "Permissions: Object Read & Write; Specify bucket(s): $BUCKET only. TTL: forever."
-step "Create, then keep the page open: the Secret Access Key is shown once."
-step "Store all three values in the password manager (entry 'rotaria-backup R2')."
-ask_until R2_ACCOUNT_ID "Account ID (32 hex characters, top right of the R2 overview):" '^[0-9a-f]{32}$'
-ask_until BACKUP_S3_ACCESS_KEY_ID "Access Key ID:" '^[0-9a-f]{32}$' 1
-ask_until BACKUP_S3_SECRET_ACCESS_KEY "Secret Access Key:" '^[0-9a-f]{64}$' 1
-BACKUP_S3_ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-write_env BACKUP_S3_ENDPOINT "$BACKUP_S3_ENDPOINT"
-write_env BACKUP_S3_BUCKET "$BUCKET"
-write_env BACKUP_S3_ACCESS_KEY_ID "$BACKUP_S3_ACCESS_KEY_ID"
-write_env BACKUP_S3_SECRET_ACCESS_KEY "$BACKUP_S3_SECRET_ACCESS_KEY"
+saved_endpoint=$(_existing BACKUP_S3_ENDPOINT || true)
+saved_key=$(_existing BACKUP_S3_ACCESS_KEY_ID || true)
+saved_secret=$(_existing BACKUP_S3_SECRET_ACCESS_KEY || true)
+if [[ $saved_endpoint =~ ^https://[0-9a-f]{32}\.r2\.cloudflarestorage\.com$ ]] && ! _placeholder "$saved_key" \
+  && ! _placeholder "$saved_secret" && confirm "A backup token is saved in $ENV_FILE (key ...${saved_key: -4}). Keep it?"; then
+  BACKUP_S3_ENDPOINT=$saved_endpoint BACKUP_S3_ACCESS_KEY_ID=$saved_key BACKUP_S3_SECRET_ACCESS_KEY=$saved_secret
+  ok "keeping the saved token"
+else
+  open_url "https://dash.cloudflare.com/?to=/:account/r2/api-tokens"
+  step "Create Account API token; name rotaria-backup."
+  step "Permissions: Object Read & Write; Specify bucket(s): $BUCKET only. TTL: forever."
+  step "Create, then keep the page open: the Secret Access Key is shown once."
+  step "Store all three values in the password manager (entry 'rotaria-backup R2')."
+  ask_until R2_ACCOUNT_ID "Account ID (32 hex characters, top right of the R2 overview):" '^[0-9a-f]{32}$'
+  ask_until BACKUP_S3_ACCESS_KEY_ID "Access Key ID:" '^[0-9a-f]{32}$' 1
+  ask_until BACKUP_S3_SECRET_ACCESS_KEY "Secret Access Key:" '^[0-9a-f]{64}$' 1
+  BACKUP_S3_ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+  write_env BACKUP_S3_ENDPOINT "$BACKUP_S3_ENDPOINT"
+  write_env BACKUP_S3_BUCKET "$BUCKET"
+  write_env BACKUP_S3_ACCESS_KEY_ID "$BACKUP_S3_ACCESS_KEY_ID"
+  write_env BACKUP_S3_SECRET_ACCESS_KEY "$BACKUP_S3_SECRET_ACCESS_KEY"
+fi
 pause
 
 stage "Probe: the token writes and reads $BUCKET, and nothing else"
@@ -142,11 +142,14 @@ stage "age key pair (the private half never reaches a host)"
 current=$(_existing BACKUP_AGE_RECIPIENT || true)
 if [[ $current =~ ^age1[0-9a-z]{58}$ ]] && ! confirm "BACKUP_AGE_RECIPIENT is already set. Make a new pair? (old dumps still need the old key)"; then
   ok "keeping the saved recipient"
+elif ! dry && ! { command -v age >/dev/null && command -v age-keygen >/dev/null; }; then
+  fail "age is not installed: paru -S age (macOS: brew install age), then rerun; saved values are kept"
+  exit 1
 elif dry; then
   note "would run age-keygen into a private temp dir, copy the private key to the clipboard, and test an encrypt/decrypt round trip"
 else
-  (umask 077; age_run age-keygen > "$WORK/rotaria-backup.key" 2>/dev/null)
-  public=$(age_run age-keygen -y "$WORK/rotaria-backup.key")
+  (umask 077; age-keygen -o "$WORK/rotaria-backup.key")
+  public=$(age-keygen -y "$WORK/rotaria-backup.key")
   [[ $public =~ ^age1[0-9a-z]{58}$ ]] || { fail "age-keygen gave no public key"; exit 1; }
   say "Public key: $public"
   if copy_to_clipboard < "$WORK/rotaria-backup.key"; then
@@ -157,8 +160,8 @@ else
   step "Also store it on offline media (an encrypted USB stick kept apart from the laptop)."
   until confirm "Saved in the password manager AND on offline media?"; do :; done
   clear_clipboard
-  printf 'round trip\n' | age_run age -r "$public" -o "$WORK/rt.age"
-  if [[ "$(age_run age -d -i "$WORK/rotaria-backup.key" "$WORK/rt.age")" == 'round trip' ]]; then
+  printf 'round trip\n' | age -r "$public" -o "$WORK/rt.age"
+  if [[ "$(age -d -i "$WORK/rotaria-backup.key" "$WORK/rt.age")" == 'round trip' ]]; then
     ok "encrypt to the public key and decrypt with the private key: same text"
   else
     fail "round trip failed; nothing written"; exit 1
