@@ -45,7 +45,7 @@ prepare_env_file
 
 stage "Project in the EU region"
 open_url "$EU_APP"
-step "Sign in at eu.posthog.com (the same account posthog-cli is logged in to). New account: sign up there, region EU."
+step "Sign in or sign up at eu.posthog.com: EU Cloud keeps its own accounts, apart from us.posthog.com."
 step "Use the project analytics will use (ADR-42), or create one: name rotaria."
 warn "The region cannot change later; a project made at us.posthog.com means a new project at eu.posthog.com."
 pause "The address bar shows eu.posthog.com? Press Enter"
