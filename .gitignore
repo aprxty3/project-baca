@@ -17,6 +17,8 @@ client_secret*.json
 service-account*.json
 jwt-secret.key
 secrets/
+# wrangler's account cache (scripts/wizard_backup.sh runs wrangler from the repo root)
+.wrangler/
 
 # Personal AI tooling configurations & Internal Agent Logs
 .claude/

@@ -103,10 +103,12 @@ test-migrate:
 test-edge-ip:
 	@./scripts/test_edge_client_ip.sh
 
-# The request check of scripts/deploy.sh, the only input the deploy key sends.
+# The request check of scripts/deploy.sh, the only input the deploy key sends,
+# the production smoke, and the owner wizards in dry run.
 test-deploy:
 	@./scripts/test_deploy.sh
 	@cd scripts && python3 -m unittest test_prod_smoke
+	@./scripts/test_wizards.sh
 
 # Test suites
 test: test-all
@@ -358,6 +360,13 @@ prod-restore-drill:
 prod-logs:
 	@$(PROD_COMPOSE) logs -f
 
+# Owner wizards for the steps only the owner can take in service dashboards:
+# off-host backup, Cloudflare Access, Sentry, monitoring (scripts/wizard_*.sh).
+# Secrets go to gitignored env files; DRY_RUN=1 prints the stages only.
+WIZARDS := wizard-backup wizard-access wizard-sentry wizard-monitoring
+$(WIZARDS):
+	@PROD_ENV=$(PROD_ENV) scripts/wizard_$(@:wizard-%=%).sh $(if $(DRY_RUN),--dry-run)
+
 # psql on the production database, as the app role by default so a slip cannot
 # change the schema; PROD_PSQL_USER=baca_user for the schema owner.
 PROD_PSQL_USER ?= rotaria_app
@@ -422,5 +431,5 @@ clean:
 	@cargo clean
 	@rm -rf crates/web/dist
 
-.PHONY: audit dev $(DEV_SERVICES) dev-server dev-web dev-web-release build-web build-web-edge app-dev app-build app-test app-android-dev app-android-build db-up db-down db-prune db-logs db-shell redis-shell migrate-up migrate-down migrate-status test-migrate test-edge-ip test test-unit test-smoke test-integration test-auth test-catalog test-semantic test-database test-performance test-performance-release test-load-stress test-api-boundary test-security test-reliability test-all test-live check build prod-build prod-pull prod-up prod-migrate prod-db-role prod-migrate-status prod-down prod-logs prod-smoke prod-backfill-paragraphs prod-provision clean purge-test-debris backfill-paragraphs seed-dev worker-install worker-test worker-test-live worker worker-once test-admin test-domain test-web test-deploy prod-backup prod-env-copy prod-restore-drill prod-psql prod-grant-admin deploy-probe embedder-up reembed-chunks embed-runner-once runner-test embedding-parity
+.PHONY: audit dev $(DEV_SERVICES) dev-server dev-web dev-web-release build-web build-web-edge app-dev app-build app-test app-android-dev app-android-build db-up db-down db-prune db-logs db-shell redis-shell migrate-up migrate-down migrate-status test-migrate test-edge-ip test test-unit test-smoke test-integration test-auth test-catalog test-semantic test-database test-performance test-performance-release test-load-stress test-api-boundary test-security test-reliability test-all test-live check build prod-build prod-pull prod-up prod-migrate prod-db-role prod-migrate-status prod-down prod-logs prod-smoke prod-backfill-paragraphs prod-provision clean purge-test-debris backfill-paragraphs seed-dev worker-install worker-test worker-test-live worker worker-once test-admin test-domain test-web test-deploy prod-backup prod-env-copy prod-restore-drill $(WIZARDS) prod-psql prod-grant-admin deploy-probe embedder-up reembed-chunks embed-runner-once runner-test embedding-parity
 
