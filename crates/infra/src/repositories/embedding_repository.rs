@@ -8,7 +8,7 @@ use sea_orm::{
     ConnectionTrait, DatabaseBackend, DatabaseConnection, DbErr, FromQueryResult, Statement,
     TransactionTrait, Value,
 };
-use shared::AppError;
+use shared::{AppError, EmbeddingJobDto};
 use uuid::Uuid;
 
 /// Minutes a lease holds without a heartbeat.
@@ -27,6 +27,54 @@ fn statement(sql: &str, values: impl IntoIterator<Item = Value>) -> Statement {
 
 fn failed(context: &'static str) -> impl Fn(DbErr) -> AppError {
     move |e| AppError::Database(format!("{context}: {e}"))
+}
+
+/// Every book not done yet, oldest first, for the curator's queue view.
+pub async fn list_unfinished(db: &DatabaseConnection) -> Result<Vec<EmbeddingJobDto>, AppError> {
+    #[derive(FromQueryResult)]
+    struct Row {
+        book_id: Uuid,
+        title: String,
+        state: String,
+        done_chunks: i32,
+        total_chunks: i32,
+        attempts: i32,
+        last_error: Option<String>,
+        runner: Option<String>,
+        leased_until: Option<DateTime<Utc>>,
+        heartbeat_at: Option<DateTime<Utc>>,
+        created_at: DateTime<Utc>,
+        stale: bool,
+    }
+    let sql = r#"
+        SELECT j.book_id, b.title, j.state, j.done_chunks, j.total_chunks, j.attempts, j.last_error,
+               j.runner, j.leased_until, j.heartbeat_at, j.created_at,
+               (j.lease_id IS NOT NULL AND j.leased_until < NOW()) AS stale
+        FROM embedding_jobs j JOIN books b ON b.id = j.book_id
+        WHERE j.state <> 'done'
+        ORDER BY j.created_at, j.book_id
+    "#;
+    let rows = Row::find_by_statement(statement(sql, []))
+        .all(db)
+        .await
+        .map_err(failed("Failed to list the embedding queue"))?;
+    Ok(rows
+        .into_iter()
+        .map(|r| EmbeddingJobDto {
+            book_id: r.book_id,
+            title: r.title,
+            state: r.state,
+            done_chunks: r.done_chunks,
+            total_chunks: r.total_chunks,
+            attempts: r.attempts,
+            last_error: r.last_error,
+            runner: r.runner,
+            leased_until: r.leased_until,
+            heartbeat_at: r.heartbeat_at,
+            created_at: r.created_at,
+            stale: r.stale,
+        })
+        .collect())
 }
 
 /// Books a runner could lease now, and how long the oldest has waited.

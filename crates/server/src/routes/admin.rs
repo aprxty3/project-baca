@@ -13,6 +13,7 @@ use axum::{
     routing::{delete, get, patch, post},
 };
 use domain::BookStatus;
+use infra::repositories::embedding_repository::list_unfinished;
 use infra::{
     book_titles, chapter_dropoff, dismiss_dlq_entry, dlq_length, entities::books, get_book_by_id,
     get_book_for_admin, get_book_status, get_job_status, is_fully_ingested, list_books_for_admin,
@@ -23,7 +24,8 @@ use sea_orm::Set;
 use serde::Deserialize;
 use shared::{
     AdminBookPatchRequest, AdminBookRowDto, ApiResponse, AppError, DlqPageDto,
-    DlqReplayResponseDto, DropOffPointDto, JobStatusDto, MAX_EPUB_BYTES, UploadBookResponseDto,
+    DlqReplayResponseDto, DropOffPointDto, EmbeddingJobDto, JobStatusDto, MAX_EPUB_BYTES,
+    UploadBookResponseDto,
 };
 use std::str::FromStr;
 use std::sync::Arc;
@@ -57,6 +59,7 @@ pub fn admin_routes() -> Router<Arc<AppState>> {
         .route("/dlq/{entry_id}", delete(dismiss_dlq))
         .route("/dlq/{entry_id}/replay", post(replay_dlq))
         .route("/analytics/drop-off", get(dropoff_analytics))
+        .route("/embedding-jobs", get(list_embedding_jobs))
 }
 
 /// Filters for the curator catalog.
@@ -561,4 +564,26 @@ pub async fn dropoff_analytics(
         .map_err(HttpError)?;
 
     Ok((StatusCode::OK, Json(ApiResponse::success(funnel))))
+}
+
+/// Books whose passage vectors are not all in yet: how far each got, which
+/// runner holds it, and why its last lease failed.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/embedding-jobs",
+    responses(
+        (status = 200, description = "Waiting books, oldest first", body = Vec<EmbeddingJobDto>),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Admin role required")
+    ),
+    security(("BearerAuth" = [])),
+    tag = "Administration"
+)]
+pub async fn list_embedding_jobs(
+    State(state): State<Arc<AppState>>,
+    auth_user: AuthUser,
+) -> Result<impl IntoResponse, HttpError> {
+    require_admin(&state, &auth_user).await.map_err(HttpError)?;
+    let jobs = list_unfinished(&state.db).await.map_err(HttpError)?;
+    Ok((StatusCode::OK, Json(ApiResponse::success(jobs))))
 }

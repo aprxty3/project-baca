@@ -10,9 +10,12 @@ import io
 import json
 import logging
 import os
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -96,6 +99,23 @@ else:
     work = vm / "content/rotaria"
 
 job = scenario.get("job", "ok")
+if job == "stall":
+    # What `colab exec --timeout N` prints when the job stays silent N seconds.
+    print("TimeoutError: Timeout waiting for execute_reply: no message from the kernel for 600s. "
+          "Use --timeout to allow longer silences.", file=sys.stderr)
+    sys.exit(1)
+if job == "lost":
+    print("[colab] Session 'rotaria-embed-x' not found.", file=sys.stderr)
+    sys.exit(1)
+progress = scenario.get("progress")
+if progress:
+    import time
+    for done in range(1, progress["lines"] + 1):
+        print(json.dumps({"done": done, "total": progress["lines"]}), flush=True)
+        time.sleep(progress["every"])
+if scenario.get("silent"):
+    import time
+    time.sleep(scenario["silent"])
 if job == "fail":
     print(json.dumps({"ok": False, "error": "line 2: text does not match its digest"}))
     print("Traceback (most recent call last):\nSystemExit: 3")
@@ -110,7 +130,8 @@ with (work / "out.jsonl").open("w") as f:
     for row in rows[: len(rows) - scenario.get("drop", 0)]:
         f.write(json.dumps({"digest": row["digest"], "embedding": unit}) + "\n")
 (work / "canaries_out.json").write_text(json.dumps([unit for _ in canaries]))
-print(json.dumps({"done": len(rows) + len(canaries), "total": len(rows) + len(canaries)}))
+if not scenario.get("silent"):
+    print(json.dumps({"done": len(rows) + len(canaries), "total": len(rows) + len(canaries)}))
 print(json.dumps({"ok": True, "count": len(rows), "provider": "CUDAExecutionProvider", "seconds": 0.1}))
 '''
 
@@ -132,7 +153,9 @@ class FakeApi:
         self.answers = {"pending": [(200, {"pending_books": 1, "oldest_minutes": 3})],
                         "leases": [(200, lease(1)), (204, None)],
                         "vectors": [(200, {"updated": 3, "already": 0, "unknown": 0})],
-                        "release": [(200, {"complete": True, "remaining": 0, "attempts": 0})]}
+                        "release": [(200, {"complete": True, "remaining": 0, "attempts": 0})],
+                        "heartbeat": [(200, {"leased_until": "2026-12-02T00:30:00Z"})],
+                        "check-1": [(200, None)], "fail": [(200, None)]}
         api = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -141,7 +164,11 @@ class FakeApi:
 
             def answer(self):
                 length = int(self.headers.get("Content-Length") or 0)
-                body = json.loads(self.rfile.read(length)) if length else None
+                raw_body = self.rfile.read(length) if length else b""
+                try:
+                    body = json.loads(raw_body) if raw_body else None
+                except ValueError:
+                    body = raw_body.decode()
                 route = self.path.rstrip("/").split("/")[-1]
                 api.requests.append({"method": self.command, "path": self.path, "body": body,
                                      "auth": self.headers.get("Authorization"), "route": route})
@@ -473,6 +500,158 @@ class SliceTest(RunnerTestCase):
         self.assertEqual(self.calls("new"), [])
         self.assertEqual(self.api.requests[1]["body"]["runner"], "runner-host-1-cpu")
         self.assertEqual(self.api.routes(), ["leases", "vectors", "release", "leases"])
+
+
+class HeartbeatTest(RunnerTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(runner, "HEARTBEAT_SECONDS", 0.1)
+        self.addCleanup(patcher.stop)
+        patcher.start()
+
+    def heartbeats(self) -> list[dict]:
+        return [r["body"] for r in self.api.requests if r["route"] == "heartbeat"]
+
+    def test_a_job_that_makes_progress_keeps_its_lease(self):
+        self.scenario["progress"] = {"lines": 10, "every": 0.05}
+        code, log = self.tick()
+        self.assertEqual(code, 0, log)
+        beats = self.heartbeats()
+        self.assertGreaterEqual(len(beats), 2, log)
+        done = [b["done"] for b in beats]
+        self.assertEqual(done, sorted(set(done)), "only new progress is sent")
+        heartbeat_path = next(r["path"] for r in self.api.requests if r["route"] == "heartbeat")
+        self.assertIn("/leases/10000000-0000-0000-0000-000000000001/heartbeat", heartbeat_path)
+
+    def test_a_silent_job_sends_no_heartbeat(self):
+        self.scenario["silent"] = 0.6
+        code, log = self.tick()
+        self.assertEqual(code, 0, log)
+        self.assertEqual(self.heartbeats(), [])
+
+    def test_a_lost_lease_stops_the_job_and_imports_nothing(self):
+        self.scenario["progress"] = {"lines": 200, "every": 0.05}
+        self.api.answers["heartbeat"] = [(409, "CONFLICT")]
+        started = time.monotonic()
+        code, log = self.tick()
+        self.assertLess(time.monotonic() - started, 8, "the job was killed, not waited for")
+        self.assertEqual(code, 1)
+        self.assertIn("lost", log)
+        self.assertNotIn("vectors", self.api.routes())
+        self.assertEqual(self.api.released(), [{"error": "lease lost"}])
+        self.assertEqual(self.calls()[-1]["cmd"], "stop")
+
+    def test_a_lost_lease_taken_again_needs_no_release(self):
+        self.scenario["progress"] = {"lines": 200, "every": 0.05}
+        self.api.answers["heartbeat"] = [(409, "CONFLICT")]
+        self.api.answers["release"] = [(404, "NOT_FOUND")]
+        code, log = self.tick()
+        self.assertEqual(code, 1)
+        self.assertIn("nothing to release", log)
+        self.assertEqual(self.api.routes().count("leases"), 2, "the tick goes on to the next slice")
+
+
+class StallTest(RunnerTestCase):
+    def test_a_stalled_job_releases_with_stalled_and_stops_the_session(self):
+        self.scenario["job"] = "stall"
+        code, log = self.tick()
+        self.assertEqual(code, 1)
+        self.assertTrue(self.api.released()[0]["error"].startswith("stalled"), self.api.released())
+        job = next(c for c in self.calls("exec") if "-f" in c["args"])
+        self.assertEqual(job["args"][job["args"].index("--timeout") + 1], str(runner.STALL_SECONDS))
+        self.assertEqual(self.api.routes().count("leases"), 1, "no retry inside the tick")
+        self.assertEqual(self.calls()[-1]["cmd"], "stop")
+
+    def test_a_lost_session_releases_with_session_lost_and_ends_the_tick(self):
+        self.scenario["job"] = "lost"
+        code, _ = self.tick()
+        self.assertEqual(code, 1)
+        self.assertTrue(self.api.released()[0]["error"].startswith("session lost"), self.api.released())
+        self.assertEqual(self.api.routes().count("leases"), 1)
+        self.assertEqual(self.calls()[-1]["cmd"], "stop")
+
+    def test_a_missing_file_is_not_a_lost_session(self):
+        failure = runner.colab_failure("download", 1, "FileNotFoundError: File or directory not found: x")
+        self.assertTrue(str(failure).startswith("colab download exit 1"), failure)
+
+
+class DeadManTest(RunnerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.env["EMBED_RUNNER_HEARTBEAT_URL"] = self.api.url + "/ping/check-1/"
+
+    def pings(self) -> list[dict]:
+        return [r for r in self.api.requests if r["path"].startswith("/ping/")]
+
+    def test_a_tick_with_nothing_pending_pings_the_check(self):
+        self.api.answers["pending"] = [(200, {"pending_books": 0})]
+        self.assertEqual(self.tick()[0], 0)
+        self.assertEqual([(p["method"], p["path"]) for p in self.pings()], [("GET", "/ping/check-1")])
+
+    def test_a_tick_that_embedded_pings_the_check(self):
+        self.assertEqual(self.tick()[0], 0)
+        self.assertEqual([p["path"] for p in self.pings()], ["/ping/check-1"])
+
+    def test_a_low_balance_reports_failure_with_a_reason(self):
+        self.scenario["usage"] = [USAGE.format(balance="4.20", rate="0.00")]
+        self.assertEqual(self.tick()[0], 1)
+        [ping] = self.pings()
+        self.assertEqual((ping["method"], ping["path"]), ("POST", "/ping/check-1/fail"))
+        self.assertIn("balance 4.20", ping["body"])
+        self.assertNotIn("secret-runner-token", ping["body"])
+
+    def test_a_failed_slice_reports_failure_without_book_text(self):
+        self.scenario["job"] = "fail"
+        self.assertEqual(self.tick()[0], 1)
+        [ping] = self.pings()
+        self.assertTrue(ping["path"].endswith("/fail"))
+        self.assertNotIn("passage", ping["body"])
+        self.assertNotIn("\n", ping["body"])
+
+    def test_an_unreachable_check_leaves_the_exit_code_alone(self):
+        self.api.answers["pending"] = [(200, {"pending_books": 0})]
+        self.env["EMBED_RUNNER_HEARTBEAT_URL"] = "http://127.0.0.1:9/ping"
+        code, log = self.tick()
+        self.assertEqual(code, 0)
+        self.assertIn("dead-man ping failed", log)
+        self.assertNotIn("127.0.0.1:9", log)
+
+    def test_a_tick_that_finds_the_lock_held_does_not_ping(self):
+        lock_path = self.tmp / "run/rotaria-embed-runner.lock"
+        lock_path.parent.mkdir()
+        with open(lock_path, "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.tick()[0], 0)
+        self.assertEqual(self.pings(), [])
+
+
+class KilledRunnerTest(RunnerTestCase):
+    def test_a_runner_killed_mid_job_leaves_the_book_for_the_next_tick(self):
+        self.scenario["progress"] = {"lines": 600, "every": 0.05}
+        (self.tmp / "scenario.json").write_text(json.dumps(self.scenario))
+        proc = subprocess.Popen([sys.executable, str(Path(runner.__file__))], env=self.env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
+        deadline = time.monotonic() + 30
+        while not any("-f" in c["args"] for c in self.calls("exec")):
+            self.assertLess(time.monotonic(), deadline, "the job never started")
+            time.sleep(0.1)
+        # The host dies: the runner and its colab child go at once, nothing unwinds.
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=10)
+        self.assertEqual(self.api.released(), [], "a killed runner releases nothing")
+        orphan = self.calls("new")[0]["args"][1]
+
+        # Once the lease runs out the server hands the same book to the next tick.
+        del self.scenario["progress"]
+        self.scenario["sessions"] = f"[{orphan}] https://x | Hardware: A100 | Shape: STANDARD | Variant: GPU"
+        self.api.answers["leases"] = [(200, lease(1)), (204, None)]
+        code, log = self.tick()
+        self.assertEqual(code, 0, log)
+        leased = [r for r in self.api.requests if r["route"] == "leases"]
+        self.assertEqual(len(leased), 3)
+        self.assertEqual(self.api.released(), [{}])
+        self.assertIn(orphan, self.stopped(), "the dead tick's session is stopped")
 
 
 class JobResultTest(unittest.TestCase):

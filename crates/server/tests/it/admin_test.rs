@@ -1414,3 +1414,47 @@ async fn test_upload_measures_titles_in_characters_and_names_the_field() {
     );
     harness.cleanup().await;
 }
+
+/// The curator sees every book still waiting for passage vectors, with a
+/// lease that ran out marked stale; readers do not.
+#[tokio::test]
+async fn test_admin_lists_the_embedding_queue_with_stale_leases() {
+    use crate::embedding_queue_test::{texts, waiting_book};
+    use infra::repositories::embedding_repository::MAX_ATTEMPTS;
+    let harness = TestHarness::new().await;
+    let ctx = seed_users(&harness).await;
+    // Spent attempts and a draft status keep these rows away from any lease.
+    let live = (Uuid::new_v4(), Utc::now() + chrono::Duration::minutes(10));
+    let expired = (Uuid::new_v4(), Utc::now() - chrono::Duration::minutes(1));
+    let held = waiting_book(&harness, "draft", &texts(2), MAX_ATTEMPTS, Some(live)).await;
+    let abandoned = waiting_book(&harness, "draft", &texts(2), MAX_ATTEMPTS, Some(expired)).await;
+    let idle = waiting_book(&harness, "draft", &texts(1), MAX_ATTEMPTS, None).await;
+
+    let path = "/api/v1/admin/embedding-jobs";
+    let resp = harness.send_request(admin_get(path, None)).await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    let resp = harness
+        .send_request(admin_get(path, Some(&ctx.reader_token)))
+        .await;
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    let (resp, json) = harness
+        .send_json_request(admin_get(path, Some(&ctx.admin_token)))
+        .await;
+    assert_eq!(resp.status(), StatusCode::OK, "{json}");
+    let rows = json["data"].as_array().expect("rows");
+    let row = |book: Uuid| {
+        rows.iter()
+            .find(|r| r["book_id"] == book.to_string())
+            .unwrap_or_else(|| panic!("{book} listed: {json}"))
+    };
+    assert_eq!(row(held)["stale"], false);
+    assert_eq!(row(held)["runner"], "probe");
+    assert_eq!(row(abandoned)["stale"], true);
+    assert_eq!(row(idle)["stale"], false);
+    assert_eq!(row(idle)["state"], "pending");
+    assert_eq!(row(idle)["total_chunks"], 1);
+    assert_eq!(row(idle)["attempts"], MAX_ATTEMPTS);
+    assert_eq!(row(idle)["title"], "Cover Probe");
+    harness.cleanup().await;
+}
