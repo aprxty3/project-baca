@@ -1,0 +1,24 @@
+# One embedding runner tick; rotaria-embed-runner.timer starts it.
+# As a `systemctl --user` unit, drop the User= line.
+[Unit]
+Description=Rotaria embedding runner tick (lease, embed on Colab, import)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=rotaria-runner
+EnvironmentFile=/etc/rotaria/embed-runner.env
+# colab comes from `uv tool install`, which puts it in ~/.local/bin.
+Environment=PATH=/home/rotaria-runner/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run/rotaria-embed-runner
+ExecStart=/usr/bin/python3 /opt/rotaria/scripts/embed_runner.py
+# Over the 45-minute tick budget, so a tick ends itself; SIGTERM still stops its session.
+TimeoutStartSec=50min
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+StateDirectory=rotaria-embed-runner
+RuntimeDirectory=rotaria-embed-runner
+# The colab CLI writes its session file and log under ~/.config/colab-cli.
+ReadWritePaths=-/home/rotaria-runner/.config/colab-cli -/home/rotaria-runner/.cache
