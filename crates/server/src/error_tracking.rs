@@ -16,7 +16,7 @@ use tracing_subscriber::layer;
 
 const REDACTED: &str = "[redacted]";
 pub const RELEASE: &str = concat!("server@", env!("CARGO_PKG_VERSION"));
-pub const EU_HOST: &str = "https://eu.i.posthog.com";
+pub const DEFAULT_HOST: &str = "https://us.i.posthog.com";
 
 /// Client options for `posthog::init_global`: panic capture, no GeoIP, and
 /// the scrubber on every event, which then stamps release `server@<crate

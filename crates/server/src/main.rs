@@ -130,7 +130,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// PostHog Error Tracking when `POSTHOG_API_KEY` holds a project key; off
-/// when it is unset or empty. `POSTHOG_HOST` defaults to the EU region. A key
+/// when it is unset or empty. `POSTHOG_HOST` defaults to US Cloud. A key
 /// PostHog refuses only fails delivery, never the boot.
 async fn init_error_tracking(config: &AppConfig) {
     let api_key = std::env::var("POSTHOG_API_KEY").unwrap_or_default();
@@ -140,7 +140,7 @@ async fn init_error_tracking(config: &AppConfig) {
     let host = std::env::var("POSTHOG_HOST")
         .ok()
         .filter(|host| !host.trim().is_empty())
-        .unwrap_or_else(|| server::error_tracking::EU_HOST.to_string());
+        .unwrap_or_else(|| server::error_tracking::DEFAULT_HOST.to_string());
     let options = server::error_tracking::options(&config.server.env)
         .api_key(api_key.trim().to_string())
         .host(host)

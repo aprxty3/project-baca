@@ -1902,7 +1902,7 @@ class ErrorTrackingTest(unittest.TestCase):
         client = worker._error_tracking
         self.assertFalse(client.capture_exception_code_variables)
         self.assertFalse(client.enable_exception_autocapture)
-        self.assertEqual(client.host, "https://eu.i.posthog.com")
+        self.assertEqual(client.host, "https://us.i.posthog.com")
 
     def test_a_failed_job_carries_its_id_and_no_book_text(self):
         import logging

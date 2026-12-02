@@ -1963,12 +1963,12 @@ def dead_letter(redis_client, settings: Settings, job_id: str, book_id: str, rea
     )
 
 
-# Error tracking: PostHog (EU) when POSTHOG_API_KEY is set, off otherwise.
+# Error tracking: PostHog (US Cloud) when POSTHOG_API_KEY is set, off otherwise.
 
 _error_tracking = None
 
 REASON_CHARS = 120
-POSTHOG_EU_HOST = "https://eu.i.posthog.com"
+POSTHOG_DEFAULT_HOST = "https://us.i.posthog.com"
 
 
 def _masked(word: str) -> str:
@@ -2011,7 +2011,7 @@ def init_error_tracking(sync_mode: bool = False) -> bool:
 
     _error_tracking = Posthog(
         api_key,
-        host=env("POSTHOG_HOST") or POSTHOG_EU_HOST,
+        host=env("POSTHOG_HOST") or POSTHOG_DEFAULT_HOST,
         sync_mode=sync_mode,
         disable_geoip=True,
         enable_exception_autocapture=False,

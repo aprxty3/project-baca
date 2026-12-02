@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Owner wizard for error tracking (GUIDE section 3, POSTHOG_API_KEY): PostHog
-# Error Tracking in the EU region, the project token server and worker share,
+# Error Tracking on US Cloud (project 538832), the project token server and worker share,
 # a spend limit, one test exception sent straight to the capture API, and an
 # optional forced 500 on the local production stack.
 #
@@ -14,11 +14,11 @@ ENV_FILE=${PROD_ENV:-.env.production}
 # shellcheck source=scripts/wizard_lib.sh
 source scripts/wizard_lib.sh
 
-EU_APP=https://eu.posthog.com
-EU_HOST=https://eu.i.posthog.com
+APP=https://us.posthog.com
+HOST=https://us.i.posthog.com
 KEY_RE='^phc_[A-Za-z0-9]{20,}$'
 
-# send_test_exception KEY: posts one personless $exception to the EU capture
+# send_test_exception KEY: posts one personless $exception to the US capture
 # API; prints the HTTP status. The key travels in a body file, never in argv.
 send_test_exception() {
   local id; id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
@@ -33,29 +33,29 @@ send_test_exception() {
     }' > "$WORK/event.json"
   curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
     -H 'Content-Type: application/json' --data-binary @"$WORK/event.json" \
-    "$EU_HOST/i/v0/e/" || true
+    "$HOST/i/v0/e/" || true
 }
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 TOTAL_STAGES=6
-banner "PostHog Error Tracking (EU region) for server and worker"
+banner "PostHog Error Tracking (US Cloud) for server and worker"
 prepare_env_file
 
-stage "Project in the EU region"
-open_url "$EU_APP"
-step "Sign in or sign up at eu.posthog.com: EU Cloud keeps its own accounts, apart from us.posthog.com."
-step "Use the project analytics will use (ADR-42), or create one: name rotaria."
-warn "The region cannot change later; a project made at us.posthog.com means a new project at eu.posthog.com."
-pause "The address bar shows eu.posthog.com? Press Enter"
+stage "Project on US Cloud"
+open_url "$APP"
+step "Sign in at us.posthog.com, the account that holds the billing credit (posthog-cli is logged in to it)."
+step "Open project 538832, which analytics will use too (ADR-42, ADR-53)."
+warn "eu.posthog.com is a separate instance with its own accounts; Rotaria does not use it."
+pause "The address bar shows us.posthog.com/project/538832? Press Enter"
 
 stage "Project token"
 step "Settings > Project > General: copy the Project token (phc_...) into the password manager (entry 'rotaria PostHog token')."
 note "The project token only sends events; never paste a personal API key (phx_...), which the server refuses."
 ask_until POSTHOG_API_KEY "Project token (phc_...):" "$KEY_RE" 1
 write_env POSTHOG_API_KEY "$POSTHOG_API_KEY"
-write_env POSTHOG_HOST "$EU_HOST"
+write_env POSTHOG_HOST "$HOST"
 pause
 
 stage "Privacy and spend"
@@ -66,12 +66,12 @@ pause "IP data discarded and billing limit set? Press Enter"
 
 stage "Test exception to the capture API"
 if dry; then
-  note "would POST one personless \$exception 'rotaria wizard test exception' (environment wizard) to $EU_HOST"
+  note "would POST one personless \$exception 'rotaria wizard test exception' (environment wizard) to $HOST"
 else
   code=$(send_test_exception "$POSTHOG_API_KEY")
   if [[ $code == 200 ]]; then
     ok "PostHog accepted the test exception: $code"
-    open_url "$EU_APP/error_tracking"
+    open_url "$APP/project/538832/error_tracking"
     step "Error tracking: 'WizardTest: rotaria wizard test exception' appears within a few minutes; resolve it."
     pause "Seen? Press Enter"
   else
