@@ -361,9 +361,9 @@ prod-logs:
 	@$(PROD_COMPOSE) logs -f
 
 # Owner wizards for the steps only the owner can take in service dashboards:
-# off-host backup, Cloudflare Access, Sentry, monitoring (scripts/wizard_*.sh).
+# off-host backup, Cloudflare Access, PostHog error tracking, monitoring (scripts/wizard_*.sh).
 # Secrets go to gitignored env files; DRY_RUN=1 prints the stages only.
-WIZARDS := wizard-backup wizard-access wizard-sentry wizard-monitoring
+WIZARDS := wizard-backup wizard-access wizard-posthog wizard-monitoring
 $(WIZARDS):
 	@PROD_ENV=$(PROD_ENV) scripts/wizard_$(@:wizard-%=%).sh $(if $(DRY_RUN),--dry-run)
 

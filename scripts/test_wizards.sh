@@ -10,7 +10,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 die() { echo "FAIL: $1" >&2; exit 1; }
 
-for wizard in backup access sentry monitoring; do
+for wizard in backup access posthog monitoring; do
   out=$(PROD_ENV="$WORK/prod" ACCESS_ENV="$WORK/access" MONITORING_ENV="$WORK/mon" \
     scripts/wizard_$wizard.sh --dry-run </dev/null 2>&1) || die "$wizard dry run exited $?: $out"
   total=$(sed -n 's/^TOTAL_STAGES=\([0-9]*\)$/\1/p' "scripts/wizard_$wizard.sh")

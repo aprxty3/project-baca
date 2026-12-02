@@ -35,7 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("Configuration initialization failed: {e}");
         e
     })?);
-    let _sentry = init_error_tracking(&config);
+    init_error_tracking(&config).await;
 
     // Production refuses to boot without its stores so the orchestrator
     // restarts the container; development keeps running for offline work.
@@ -124,29 +124,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
+    posthog::shutdown().await;
 
     Ok(())
 }
 
-/// Sentry when `SENTRY_DSN` holds a DSN; off when it is unset or empty. A
-/// malformed DSN is logged and leaves tracking off rather than stopping the
-/// boot. The guard flushes queued events when `main` returns.
-fn init_error_tracking(config: &AppConfig) -> Option<sentry::ClientInitGuard> {
-    let dsn = std::env::var("SENTRY_DSN").unwrap_or_default();
-    if dsn.trim().is_empty() {
-        return None;
+/// PostHog Error Tracking when `POSTHOG_API_KEY` holds a project key; off
+/// when it is unset or empty. `POSTHOG_HOST` defaults to the EU region. A key
+/// PostHog refuses only fails delivery, never the boot.
+async fn init_error_tracking(config: &AppConfig) {
+    let api_key = std::env::var("POSTHOG_API_KEY").unwrap_or_default();
+    if api_key.trim().is_empty() {
+        return;
     }
-    match dsn.trim().parse::<sentry::types::Dsn>() {
-        Ok(dsn) => {
-            let mut options = server::error_tracking::options(&config.server.env);
-            options.dsn = Some(dsn);
-            info!("Error tracking on");
-            Some(sentry::init(options))
+    let host = std::env::var("POSTHOG_HOST")
+        .ok()
+        .filter(|host| !host.trim().is_empty())
+        .unwrap_or_else(|| server::error_tracking::EU_HOST.to_string());
+    let options = server::error_tracking::options(&config.server.env)
+        .api_key(api_key.trim().to_string())
+        .host(host)
+        .build();
+    match options {
+        Ok(options) if options.is_disabled() => {
+            tracing::warn!("POSTHOG_API_KEY is not a project token; error tracking off")
         }
-        Err(e) => {
-            tracing::error!("SENTRY_DSN is not a valid DSN ({e}); error tracking off");
-            None
-        }
+        Ok(options) => match posthog::init_global(options).await {
+            Ok(()) => info!("Error tracking on"),
+            Err(e) => tracing::warn!("Error tracking off ({e})"),
+        },
+        Err(e) => tracing::warn!("Error tracking options are invalid ({e}); error tracking off"),
     }
 }
 

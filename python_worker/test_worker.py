@@ -1860,57 +1860,61 @@ class IngestionTransactionTest(unittest.TestCase):
         self.assertEqual(redis_client.hashes["job:j"]["status"], "published")
 
 
+class CapturedPosts:
+    """Stands in for the HTTP session PostHog posts batches through, so a
+    test sees the exact payload that would leave the process."""
+
+    def __init__(self):
+        self.events = []
+
+    def post(self, _url, data=None, **_kwargs):
+        import requests
+
+        self.events.extend(json.loads(data)["batch"])
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b'{"results": {}}'
+        return response
+
+
 class ErrorTrackingTest(unittest.TestCase):
+    def setUp(self):
+        self.captured = CapturedPosts()
+        patcher = mock.patch("requests.Session.post", self.captured.post)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def tearDown(self):
-        import sentry_sdk
+        worker._error_tracking = None
 
-        sentry_sdk.init()
-        worker._error_tracking = False
+    def start(self, **environ) -> None:
+        with mock.patch.dict("os.environ", {"POSTHOG_API_KEY": "phc_test", **environ}):
+            self.assertTrue(worker.init_error_tracking(sync_mode=True))
 
-    def test_without_a_dsn_tracking_stays_off(self):
-        with mock.patch.dict("os.environ", {"SENTRY_DSN": ""}):
+    def test_without_a_key_tracking_stays_off(self):
+        with mock.patch.dict("os.environ", {"POSTHOG_API_KEY": ""}):
             self.assertFalse(worker.init_error_tracking())
         worker.report_job_failure("job-1", RuntimeError("nothing to send"))
+        self.assertEqual(self.captured.events, [])
 
-    def test_sentry_collects_no_user_prompt_or_variable_data(self):
-        import sentry_sdk
-
-        with mock.patch.dict("os.environ", {"SENTRY_DSN": "https://key@sentry.invalid/1"}):
-            self.assertTrue(worker.init_error_tracking(transport=mock.Mock()))
-        collected = sentry_sdk.get_client().options["data_collection"]
-        self.assertFalse(collected["user_info"])
-        self.assertEqual(collected["gen_ai"], {"inputs": False, "outputs": False})
-        self.assertFalse(collected["stack_frame_variables"])
-        self.assertEqual(collected["http_bodies"], [])
-        self.assertEqual(collected["http_headers"]["request"]["mode"], "off")
+    def test_posthog_collects_no_variables_and_no_autocapture(self):
+        self.start()
+        client = worker._error_tracking
+        self.assertFalse(client.capture_exception_code_variables)
+        self.assertFalse(client.enable_exception_autocapture)
+        self.assertEqual(client.host, "https://eu.i.posthog.com")
 
     def test_a_failed_job_carries_its_id_and_no_book_text(self):
-        import json
         import logging
         import uuid
 
-        import sentry_sdk
-        from sentry_sdk.transport import Transport
-
-        class Captured(Transport):
-            def __init__(self):
-                super().__init__()
-                self.events = []
-
-            def capture_envelope(self, envelope):
-                event = envelope.get_event()
-                if event is not None:
-                    self.events.append(event)
-
-        transport = Captured()
-        with mock.patch.dict("os.environ", {"SENTRY_DSN": "https://key@sentry.invalid/1", "APP_ENV": "production"}):
-            self.assertTrue(worker.init_error_tracking(transport=transport))
+        self.start(APP_ENV="production", WORKER_RELEASE="worker@0.1.3")
 
         def embed(chapter_text):
-            request_body = {"contents": chapter_text}  # noqa: F841 - a local Sentry must not ship
+            request_body = {"contents": chapter_text}  # noqa: F841 - a frame variable must not ship
             raise RuntimeError(f"LLM response missing text: {{'candidates': '{chapter_text}'}}")
 
-        # Built at run time, so the source lines Sentry sends cannot hold it.
+        # Built at run time, so the source lines PostHog sends cannot hold it.
         book_text = "chapter-" + uuid.uuid4().hex
         worker.LOG.error("chapter %s", book_text)
         logging.getLogger("urllib3").warning(book_text)
@@ -1918,61 +1922,60 @@ class ErrorTrackingTest(unittest.TestCase):
             embed(book_text)
         except RuntimeError as exc:
             worker.report_job_failure("job-42", exc)
-        worker.report_job_failure("job-43", message="The worker stopped 3 times while ingesting this book")
-        sentry_sdk.flush()
+        address = "reader" + "@example.com"
+        worker.report_job_failure("job-43", message=f"The worker stopped 3 times while ingesting {address}")
 
-        self.assertEqual(len(transport.events), 2, transport.events)
-        failed, stopped = transport.events
-        self.assertEqual(failed["tags"]["job_id"], "job-42")
-        self.assertEqual(failed["environment"], "production")
-        self.assertEqual(failed["exception"]["values"][-1]["value"], "LLM response missing text")
-        self.assertEqual(stopped["tags"]["job_id"], "job-43")
-        for event in transport.events:
-            dumped = json.dumps(event, default=str)
+        self.assertEqual(len(self.captured.events), 2, self.captured.events)
+        failed, stopped = self.captured.events
+        for event in self.captured.events:
+            self.assertEqual(event["event"], "$exception")
+            self.assertEqual(event["options"], {"process_person_profile": False})
+            self.assertEqual(event["properties"]["environment"], "production")
+            self.assertEqual(event["properties"]["release"], "worker@0.1.3")
+            dumped = json.dumps(event)
             self.assertNotIn(book_text, dumped)
-            self.assertNotIn("request", event)
-            self.assertFalse(event.get("breadcrumbs", {}).get("values"))
+            self.assertNotIn(address, dumped)
+            self.assertNotIn("code_variables", dumped)
+        self.assertEqual(failed["properties"]["job_id"], "job-42")
+        self.assertEqual(failed["properties"]["$exception_list"][-1]["value"], "LLM response missing text")
+        self.assertEqual(stopped["properties"]["job_id"], "job-43")
+        self.assertEqual(
+            stopped["properties"]["$exception_list"][-1]["value"],
+            "The worker stopped 3 times while ingesting [redacted]",
+        )
 
     def test_scrubbed_reasons_are_short_and_carry_no_detail(self):
         event = {
-            "message": "x" * 500,
-            "exception": {"values": [
-                {"value": "Claude API unavailable (HTTP 529)"},
-                {"value": "y" * 500},
-                {"value": "LLM response missing text: model reply"},
-            ]},
-            "tags": {"job_id": "job-7"},
+            "properties": {
+                "$exception_message": "x" * 500,
+                "$exception_list": [
+                    {"value": "Claude API unavailable (HTTP 529)"},
+                    {"value": "y" * 500, "stacktrace": {"frames": [{"code_variables": {"text": "book"}}]}},
+                    {"value": "LLM response missing text: model reply"},
+                    {"value": "token eyJhbGciOi.x.y rejected"},
+                ],
+                "job_id": "job-7",
+            }
         }
-        scrubbed = worker.scrub_event(event, {})
-        values = [v["value"] for v in scrubbed["exception"]["values"]]
-        self.assertEqual(values, ["Claude API unavailable (HTTP 529)", "y" * 120, "LLM response missing text"])
-        self.assertEqual(len(scrubbed["message"]), 120)
-        self.assertEqual(scrubbed["tags"], {"job_id": "job-7"})
+        properties = worker.scrub_event(event)["properties"]
+        values = [v["value"] for v in properties["$exception_list"]]
+        self.assertEqual(
+            values,
+            ["Claude API unavailable (HTTP 529)", "y" * 120, "LLM response missing text", "token [redacted] rejected"],
+        )
+        self.assertEqual(properties["$exception_list"][1]["stacktrace"]["frames"], [{}])
+        self.assertEqual(len(properties["$exception_message"]), 120)
+        self.assertEqual(properties["job_id"], "job-7")
 
     def test_job_failures_are_reported(self):
         with mock.patch.object(worker, "report_job_failure") as report:
             run_once_with(attempts=1, side_effect=worker.UpstreamError("Claude API unavailable (HTTP 529)"))
         self.assertEqual(report.call_args.args[0], "j")
 
-    def test_a_failed_claude_batch_reaches_sentry_with_its_reason_and_no_book_text(self):
+    def test_a_failed_claude_batch_reaches_posthog_with_its_reason_and_no_book_text(self):
         import uuid
 
-        import sentry_sdk
-        from sentry_sdk.transport import Transport
-
-        class Captured(Transport):
-            def __init__(self):
-                super().__init__()
-                self.events = []
-
-            def capture_envelope(self, envelope):
-                event = envelope.get_event()
-                if event is not None:
-                    self.events.append(event)
-
-        transport = Captured()
-        with mock.patch.dict("os.environ", {"SENTRY_DSN": "https://key@sentry.invalid/1"}):
-            self.assertTrue(worker.init_error_tracking(transport=transport))
+        self.start()
         book_text = "bab-" + uuid.uuid4().hex
         errored = FakeBatches(lambda cid, _p: ns(type="errored", error=ns(error=ns(type="overloaded_error"))))
         try:
@@ -1981,12 +1984,11 @@ class ErrorTrackingTest(unittest.TestCase):
             )
         except worker.UpstreamError as exc:
             worker.report_job_failure("job-9", exc)
-        sentry_sdk.flush()
 
-        (event,) = transport.events
-        self.assertEqual(event["tags"]["job_id"], "job-9")
+        (event,) = self.captured.events
+        self.assertEqual(event["properties"]["job_id"], "job-9")
         self.assertEqual(
-            event["exception"]["values"][-1]["value"],
+            event["properties"]["$exception_list"][-1]["value"],
             "Claude API failed 1 of 1 cards (chapter 1 cards errored (overloaded_error))",
         )
-        self.assertNotIn(book_text, json.dumps(event, default=str))
+        self.assertNotIn(book_text, json.dumps(event))
