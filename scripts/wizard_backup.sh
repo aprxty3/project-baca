@@ -148,7 +148,9 @@ elif ! dry && ! { command -v age >/dev/null && command -v age-keygen >/dev/null;
 elif dry; then
   note "would run age-keygen into a private temp dir, copy the private key to the clipboard, and test an encrypt/decrypt round trip"
 else
-  (umask 077; age-keygen -o "$WORK/rotaria-backup.key")
+  # Classic X25519 keeps the documented age1... form and opens with any age release;
+  # age 1.4 makes post-quantum keys by default, and age before 1.3 lacks the flag.
+  (umask 077; age-keygen -pq=false -o "$WORK/rotaria-backup.key" 2>/dev/null || age-keygen -o "$WORK/rotaria-backup.key")
   public=$(age-keygen -y "$WORK/rotaria-backup.key")
   [[ $public =~ ^age1[0-9a-z]{58}$ ]] || { fail "age-keygen gave no public key"; exit 1; }
   say "Public key: $public"
