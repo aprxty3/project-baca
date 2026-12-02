@@ -1222,6 +1222,58 @@ class DatabaseUrlTest(unittest.TestCase):
         )
 
 
+class FallbackSweepTest(unittest.TestCase):
+    def test_the_deadline_defaults_to_six_hours_and_zero_turns_the_sweep_off(self):
+        for raw, minutes in ((None, 360), ("", 360), ("90", 90), ("0", 0)):
+            env = {k: v for k, v in os.environ.items() if k != "EMBED_FALLBACK_AFTER_MIN"}
+            if raw is not None:
+                env["EMBED_FALLBACK_AFTER_MIN"] = raw
+            with self.subTest(raw=raw), mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(worker.Settings().fallback_after_min, minutes)
+
+    def test_a_zero_deadline_runs_no_sql(self):
+        with mock.patch.object(worker, "make_db") as make_db:
+            handed = worker.sweep_embedding_fallback(mock.Mock(), worker.Settings(fallback_after_min=0))
+        self.assertEqual(handed, 0)
+        make_db.assert_not_called()
+
+    def sweep_with(self, redis_client, rows):
+        redis_client.pipeline.return_value.execute.return_value = [1, True]
+        conn = mock.Mock()
+        conn.cursor.return_value.fetchone.side_effect = rows
+        with mock.patch.object(worker, "make_db", return_value=conn):
+            handed = worker.sweep_embedding_fallback(redis_client, worker.Settings(fallback_after_min=360))
+        return handed, conn
+
+    def test_each_book_commits_only_after_its_job_is_queued(self):
+        redis_client = mock.Mock()
+        with self.assertLogs("ingestion", "INFO") as logs:
+            handed, conn = self.sweep_with(redis_client, [("b1", "raw-epubs/b1.epub", 3), ("b2", "p2", 0), None])
+        self.assertEqual(handed, 2)
+        self.assertEqual(conn.commit.call_count, 3)
+        fields = redis_client.xadd.call_args_list[0].args[1]
+        self.assertEqual((fields["book_id"], fields["storage_path"], fields["embed"]), ("b1", "raw-epubs/b1.epub", "local"))
+        self.assertTrue(any("b1 falls back to the local embedder (attempts)" in line for line in logs.output))
+        self.assertTrue(any("b2 falls back to the local embedder (deadline)" in line for line in logs.output))
+        sql, params = conn.cursor.return_value.execute.call_args.args
+        self.assertEqual(params, (worker.LEASE_MAX_ATTEMPTS, 360))
+
+    def test_redis_down_rolls_the_book_back_for_the_next_sweep(self):
+        redis_client = mock.Mock()
+        redis_client.xadd.side_effect = ConnectionError("redis down")
+        with self.assertLogs("ingestion", "WARNING"):
+            handed, conn = self.sweep_with(redis_client, [("b1", "p1", 0), ("b2", "p2", 0)])
+        self.assertEqual(handed, 0)
+        conn.rollback.assert_called_once()
+        conn.commit.assert_not_called()
+        conn.close.assert_called_once()
+
+    def test_a_database_failure_never_reaches_the_loop(self):
+        with mock.patch.object(worker, "make_db", side_effect=OSError("db down")), \
+             self.assertLogs("ingestion", "WARNING"):
+            self.assertEqual(worker.sweep_embedding_fallback(mock.Mock(), worker.Settings(fallback_after_min=360)), 0)
+
+
 class EmbeddingModeTest(unittest.TestCase):
     def test_local_unless_set(self):
         with mock.patch.dict(os.environ, {"EMBEDDING_MODE": ""}):

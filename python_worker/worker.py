@@ -36,7 +36,7 @@ import uuid
 import zipfile
 import zlib
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -102,6 +102,11 @@ class Settings:
     # `local` embeds passages here; `colab` stores them without vectors for
     # the external runner (ADR-52).
     embedding_mode: str = field(default_factory=lambda: env("EMBEDDING_MODE") or "local")
+    # Minutes a book may wait for the runner before the worker embeds it
+    # itself; 0 leaves the fallback to the curator.
+    fallback_after_min: int = field(
+        default_factory=lambda: int(env("EMBED_FALLBACK_AFTER_MIN") or "360")
+    )
     # Cards and recaps; the SDK reads ANTHROPIC_API_KEY itself.
     llm_model: str = field(default_factory=lambda: env("LLM_MODEL_NAME", "claude-sonnet-5-5"))
     batch_poll_seconds: float = field(
@@ -1718,6 +1723,89 @@ def release_job(redis_client, job_id: str) -> None:
     write_job(redis_client, job_id, lambda pipe, key: pipe.hincrby(key, "attempts", -1))
     set_job(redis_client, job_id, "queued", 0)
 
+# Mirrors MAX_ATTEMPTS in crates/infra/src/repositories/embedding_repository.rs:
+# leases a book may end badly before the runner stops taking it.
+LEASE_MAX_ATTEMPTS = 3
+FALLBACK_SWEEP_EVERY_S = 60.0
+# Books one sweep hands over, so a long backlog never stalls the loop.
+FALLBACK_SWEEP_LIMIT = 20
+
+FALLBACK_SQL = """
+    WITH due AS (
+        SELECT j.book_id FROM embedding_jobs j JOIN books b ON b.id = j.book_id
+        WHERE b.status = 'processing' AND j.state = 'pending'
+          AND (j.lease_id IS NULL OR j.leased_until < NOW())
+          AND (j.attempts >= %s OR j.created_at < NOW() - make_interval(mins => %s))
+        ORDER BY j.created_at
+        FOR UPDATE OF j SKIP LOCKED
+        LIMIT 1)
+    UPDATE embedding_jobs j SET state = 'fallback', lease_id = NULL, leased_until = NULL, updated_at = NOW()
+    FROM due WHERE j.book_id = due.book_id
+    RETURNING j.book_id::text, j.storage_path, j.attempts
+"""
+
+
+def publish_local_job(redis_client, settings: Settings, book_id: str, storage_path: str) -> str:
+    """Queues a job that embeds the book here, shaped as the server's
+    `publish_local_embedding_job` in crates/infra/src/queue.rs. The hash
+    goes first: if the XADD fails, only an unreferenced hash is left."""
+    job_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    hash_fields = {"status": "queued", "progress": "0", "book_id": book_id,
+                   "storage_path": storage_path, "created_at": now, "updated_at": now}
+    write_job(redis_client, job_id, lambda pipe, key: pipe.hset(key, mapping=hash_fields))
+    redis_client.xadd(
+        settings.stream,
+        {"book_id": book_id, "storage_path": storage_path, "job_id": job_id,
+         "timestamp": now, "embed": "local"},
+        maxlen=settings.stream_maxlen,
+        approximate=True,
+    )
+    return job_id
+
+
+def sweep_embedding_fallback(redis_client, settings: Settings) -> int:
+    """Hands each book that waited past `EMBED_FALLBACK_AFTER_MIN`, or whose
+    leases failed LEASE_MAX_ATTEMPTS times, to this worker's embedder. A
+    book under a live lease stays the runner's. One book per transaction,
+    committed only once its job is queued: Redis down rolls it back and the
+    next sweep tries again. Returns the books handed over."""
+    if settings.fallback_after_min <= 0:
+        return 0
+    handed = 0
+    try:
+        conn = make_db(settings)
+    except Exception as exc:  # noqa: BLE001 - the next sweep tries again
+        LOG.warning("embedding fallback sweep skipped: %s", exc)
+        return 0
+    try:
+        cur = conn.cursor()
+        while handed < FALLBACK_SWEEP_LIMIT:
+            cur.execute(FALLBACK_SQL, (LEASE_MAX_ATTEMPTS, settings.fallback_after_min))
+            row = cur.fetchone()
+            if row is None:
+                conn.commit()
+                break
+            book_id, storage_path, attempts = row
+            try:
+                job_id = publish_local_job(redis_client, settings, book_id, storage_path)
+            except Exception as exc:  # noqa: BLE001 - rolled back, retried next sweep
+                conn.rollback()
+                LOG.warning("book %s not handed to the local embedder: %s", book_id, exc)
+                break
+            conn.commit()
+            handed += 1
+            reason = "attempts" if attempts >= LEASE_MAX_ATTEMPTS else "deadline"
+            LOG.info("book %s falls back to the local embedder (%s), job %s", book_id, reason, job_id)
+    except Exception as exc:  # noqa: BLE001 - the loop must keep serving the stream
+        LOG.warning("embedding fallback sweep failed: %s", exc)
+    finally:
+        # Closing without a commit rolls back whatever was still open.
+        with suppress(Exception):
+            conn.close()
+    return handed
+
+
 def ensure_group(redis_client, settings: Settings) -> None:
     try:
         redis_client.xgroup_create(
@@ -1746,9 +1834,13 @@ def run(once: bool = False, settings: Settings | None = None) -> int:
     # Reclaim runs every turn, before new work, and its cursor walks the
     # pending list: one entry failing for good cannot hold the rest back.
     cursor = "0-0"
+    next_sweep = 0.0
     while True:
         mark_alive()
         ping_heartbeat(redis_client, settings)
+        if time.monotonic() >= next_sweep:
+            next_sweep = time.monotonic() + FALLBACK_SWEEP_EVERY_S
+            sweep_embedding_fallback(redis_client, settings)
         entries, cursor = reclaim_idle(redis_client, settings, consumer, cursor)
         if not entries:
             try:
