@@ -944,6 +944,27 @@ pub struct DropOffPointDto {
     pub drop_off_pct: f32,
 }
 
+/// One book whose passage vectors are not all in yet, for the curator.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EmbeddingJobDto {
+    pub book_id: Uuid,
+    pub title: String,
+    /// pending (waits for the runner) or fallback (embedded on the server).
+    pub state: String,
+    pub done_chunks: i32,
+    pub total_chunks: i32,
+    /// Leases that ended in an error or were abandoned.
+    pub attempts: i32,
+    pub last_error: Option<String>,
+    pub runner: Option<String>,
+    pub leased_until: Option<DateTime<Utc>>,
+    pub heartbeat_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    /// Held by a lease that ran out without a heartbeat or a release.
+    pub stale: bool,
+}
+
 // Embedding runner DTOs (internal routes, outside the OpenAPI document)
 
 /// Work the runner could take now; its watcher reads this every tick.
