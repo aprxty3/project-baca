@@ -13,6 +13,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stderr
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -96,6 +97,15 @@ else:
     work = vm / "content/rotaria"
 
 job = scenario.get("job", "ok")
+progress = scenario.get("progress")
+if progress:
+    import time
+    for done in range(1, progress["lines"] + 1):
+        print(json.dumps({"done": done, "total": progress["lines"]}), flush=True)
+        time.sleep(progress["every"])
+if scenario.get("silent"):
+    import time
+    time.sleep(scenario["silent"])
 if job == "fail":
     print(json.dumps({"ok": False, "error": "line 2: text does not match its digest"}))
     print("Traceback (most recent call last):\nSystemExit: 3")
@@ -110,7 +120,8 @@ with (work / "out.jsonl").open("w") as f:
     for row in rows[: len(rows) - scenario.get("drop", 0)]:
         f.write(json.dumps({"digest": row["digest"], "embedding": unit}) + "\n")
 (work / "canaries_out.json").write_text(json.dumps([unit for _ in canaries]))
-print(json.dumps({"done": len(rows) + len(canaries), "total": len(rows) + len(canaries)}))
+if not scenario.get("silent"):
+    print(json.dumps({"done": len(rows) + len(canaries), "total": len(rows) + len(canaries)}))
 print(json.dumps({"ok": True, "count": len(rows), "provider": "CUDAExecutionProvider", "seconds": 0.1}))
 '''
 
@@ -132,7 +143,8 @@ class FakeApi:
         self.answers = {"pending": [(200, {"pending_books": 1, "oldest_minutes": 3})],
                         "leases": [(200, lease(1)), (204, None)],
                         "vectors": [(200, {"updated": 3, "already": 0, "unknown": 0})],
-                        "release": [(200, {"complete": True, "remaining": 0, "attempts": 0})]}
+                        "release": [(200, {"complete": True, "remaining": 0, "attempts": 0})],
+                        "heartbeat": [(200, {"leased_until": "2026-12-02T00:30:00Z"})]}
         api = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -473,6 +485,55 @@ class SliceTest(RunnerTestCase):
         self.assertEqual(self.calls("new"), [])
         self.assertEqual(self.api.requests[1]["body"]["runner"], "runner-host-1-cpu")
         self.assertEqual(self.api.routes(), ["leases", "vectors", "release", "leases"])
+
+
+class HeartbeatTest(RunnerTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(runner, "HEARTBEAT_SECONDS", 0.1)
+        self.addCleanup(patcher.stop)
+        patcher.start()
+
+    def heartbeats(self) -> list[dict]:
+        return [r["body"] for r in self.api.requests if r["route"] == "heartbeat"]
+
+    def test_a_job_that_makes_progress_keeps_its_lease(self):
+        self.scenario["progress"] = {"lines": 10, "every": 0.05}
+        code, log = self.tick()
+        self.assertEqual(code, 0, log)
+        beats = self.heartbeats()
+        self.assertGreaterEqual(len(beats), 2, log)
+        done = [b["done"] for b in beats]
+        self.assertEqual(done, sorted(set(done)), "only new progress is sent")
+        heartbeat_path = next(r["path"] for r in self.api.requests if r["route"] == "heartbeat")
+        self.assertIn("/leases/10000000-0000-0000-0000-000000000001/heartbeat", heartbeat_path)
+
+    def test_a_silent_job_sends_no_heartbeat(self):
+        self.scenario["silent"] = 0.6
+        code, log = self.tick()
+        self.assertEqual(code, 0, log)
+        self.assertEqual(self.heartbeats(), [])
+
+    def test_a_lost_lease_stops_the_job_and_imports_nothing(self):
+        self.scenario["progress"] = {"lines": 200, "every": 0.05}
+        self.api.answers["heartbeat"] = [(409, "CONFLICT")]
+        started = time.monotonic()
+        code, log = self.tick()
+        self.assertLess(time.monotonic() - started, 8, "the job was killed, not waited for")
+        self.assertEqual(code, 1)
+        self.assertIn("lost", log)
+        self.assertNotIn("vectors", self.api.routes())
+        self.assertEqual(self.api.released(), [{"error": "lease lost"}])
+        self.assertEqual(self.calls()[-1]["cmd"], "stop")
+
+    def test_a_lost_lease_taken_again_needs_no_release(self):
+        self.scenario["progress"] = {"lines": 200, "every": 0.05}
+        self.api.answers["heartbeat"] = [(409, "CONFLICT")]
+        self.api.answers["release"] = [(404, "NOT_FOUND")]
+        code, log = self.tick()
+        self.assertEqual(code, 1)
+        self.assertIn("nothing to release", log)
+        self.assertEqual(self.api.routes().count("leases"), 2, "the tick goes on to the next slice")
 
 
 class JobResultTest(unittest.TestCase):

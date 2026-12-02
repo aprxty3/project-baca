@@ -48,7 +48,11 @@ ASSIGN_ATTEMPTS = 3
 ASSIGN_RETRY_DELAY_S = 30
 ASSIGN_TIMEOUT_S = 120
 SETUP_TIMEOUT_S = 900
-JOB_SILENCE_TIMEOUT_S = 600
+# A job silent this long is stalled: well inside the 15-minute lease.
+STALL_SECONDS = 600
+# Heartbeats only follow progress, so a silent job lets its lease run out.
+HEARTBEAT_SECONDS = 60
+HEARTBEAT_JOIN_S = 5
 COLAB_CMD_TIMEOUT_S = 300
 COOLDOWN_UNAVAILABLE = dt.timedelta(hours=6)
 COOLDOWN_REJECTED = dt.timedelta(days=7)
@@ -85,6 +89,10 @@ class BackendError(TickFailed):
 
 class SliceError(Exception):
     """One slice failed for its own reason; the next slice may still go."""
+
+
+class LeaseLost(SliceError):
+    """The server took the lease back: the slice is another tick's now."""
 
 
 class ApiError(Exception):
@@ -226,8 +234,57 @@ def job_result(lines: list[str]) -> dict:
     raise BackendError("job gave no result line")
 
 
-def stream(cmd: list[str], env: dict, timeout: float, stdin: str | None = None) -> tuple[int, list[str]]:
-    """Runs cmd and reads its output line by line; kills it after timeout."""
+class Heartbeat:
+    """Extends a lease every HEARTBEAT_SECONDS while the job prints a new
+    `{"done": n}`, and kills the job once the server answers 409."""
+
+    def __init__(self, api: "Api", lease_id: str):
+        self.api, self.lease_id = api, lease_id
+        self.done = self.sent = None
+        self.lost = False
+        self.proc = None
+        self.stopped = threading.Event()
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+
+    def start(self, proc: subprocess.Popen) -> None:
+        self.proc = proc
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.stopped.set()
+        if self.thread.is_alive():
+            self.thread.join(timeout=HEARTBEAT_JOIN_S)
+
+    def line(self, line: str) -> None:
+        try:
+            progress = json.loads(line)
+        except ValueError:
+            return
+        if isinstance(progress, dict) and isinstance(progress.get("done"), int):
+            self.done = progress["done"]
+
+    def loop(self) -> None:
+        while not self.stopped.wait(HEARTBEAT_SECONDS):
+            done = self.done
+            if done is None or done == self.sent:
+                continue
+            try:
+                self.api.call("POST", f"/leases/{self.lease_id}/heartbeat", {"done": done})
+                self.sent = done
+                LOG.info("lease %s heartbeat done=%d", self.lease_id, done)
+            except ApiError as error:
+                if error.status == 409:
+                    LOG.error("lease %s lost, stopping the job", self.lease_id)
+                    self.lost = True
+                    self.proc.kill()
+                    return
+                LOG.warning("heartbeat failed: %s", error)
+
+
+def stream(cmd: list[str], env: dict, timeout: float, stdin: str | None = None,
+           beat: Heartbeat | None = None) -> tuple[int, list[str]]:
+    """Runs cmd and reads its output line by line; kills it after timeout.
+    With `beat`, the job's progress keeps its lease alive."""
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
     killed = threading.Event()
@@ -238,6 +295,8 @@ def stream(cmd: list[str], env: dict, timeout: float, stdin: str | None = None) 
 
     timer = threading.Timer(timeout, kill)
     timer.start()
+    if beat:
+        beat.start(proc)
     lines = []
     try:
         if stdin is not None:
@@ -248,9 +307,15 @@ def stream(cmd: list[str], env: dict, timeout: float, stdin: str | None = None) 
             if line:
                 lines.append(line)
                 LOG.debug("%s", line[:200])
+                if beat:
+                    beat.line(line)
         code = proc.wait()
     finally:
         timer.cancel()
+        if beat:
+            beat.stop()
+    if beat and beat.lost:
+        raise LeaseLost("lease lost")
     if killed.is_set():
         raise subprocess.TimeoutExpired(cmd, timeout)
     return code, lines
@@ -334,11 +399,12 @@ class Colab:
             raise ColabError(f"colab {args[0]} exit {done.returncode}: {last}", output)
         return done.stdout
 
-    def execute(self, session: str, timeout: float, *args: str, code: str | None = None) -> list[str]:
-        silence = str(int(min(timeout, JOB_SILENCE_TIMEOUT_S)))
+    def execute(self, session: str, timeout: float, *args: str, code: str | None = None,
+                beat: Heartbeat | None = None) -> list[str]:
+        silence = str(int(min(timeout, STALL_SECONDS)))
         try:
             status, lines = stream(self.cmd("exec", "-s", session, "--timeout", silence, *args),
-                                   self.cfg.child_env(), timeout, stdin=code)
+                                   self.cfg.child_env(), timeout, stdin=code, beat=beat)
         except subprocess.TimeoutExpired:
             raise ColabError(f"colab exec timed out after {timeout:.0f}s", timed_out=True) from None
         if status:
@@ -439,7 +505,7 @@ class ColabBackend:
     def __init__(self, colab: Colab, session: str):
         self.colab, self.session = colab, session
 
-    def embed(self, lease: dict, workdir: Path, timeout: float) -> dict:
+    def embed(self, lease: dict, workdir: Path, timeout: float, beat: Heartbeat) -> dict:
         write_inputs(workdir, lease)
         for name in ("in.jsonl", "canaries.jsonl"):
             self.colab.run("upload", "-s", self.session, str(workdir / name), f"{REMOTE_DIR}/{name}")
@@ -447,7 +513,7 @@ class ColabBackend:
                                    "--env", f"EMBED_MODEL={lease['model']}",
                                    "--env", f"EMBED_PREFIX={lease['prefix']}",
                                    "--env", "EMBED_PROVIDER=cuda",
-                                   "-f", str(SCRIPTS / "colab_embed_job.py"))
+                                   "-f", str(SCRIPTS / "colab_embed_job.py"), beat=beat)
         result = job_result(lines)
         for name in ("out.jsonl", "canaries_out.json"):
             self.colab.run("download", "-s", self.session, f"{REMOTE_DIR}/{name}", str(workdir / name))
@@ -468,7 +534,7 @@ class LocalBackend:
             if done.returncode:
                 raise BackendError(f"model fetch exit {done.returncode}")
 
-    def embed(self, lease: dict, workdir: Path, timeout: float) -> dict:
+    def embed(self, lease: dict, workdir: Path, timeout: float, beat: Heartbeat) -> dict:
         write_inputs(workdir, lease)
         # 3.13, as on Colab; onnxruntime 1.22.0 has no wheel for newer Pythons.
         cmd = ["uv", "run", "--no-project", "--python", "3.13", "--with-requirements", str(SCRIPTS / "colab_requirements_cpu.txt"),
@@ -477,7 +543,7 @@ class LocalBackend:
                                   "EMBED_MODEL": lease["model"], "EMBED_PREFIX": lease["prefix"],
                                   "EMBED_PROVIDER": "cpu"})
         try:
-            _, lines = stream(cmd, env, timeout)
+            _, lines = stream(cmd, env, timeout, beat=beat)
         except subprocess.TimeoutExpired:
             raise BackendError(f"local job timed out after {timeout:.0f}s") from None
         return job_result(lines)
@@ -536,7 +602,8 @@ class Runner:
     def slice(self, backend, lease: dict, gpu: str | None, deadline: float) -> None:
         with tempfile.TemporaryDirectory(prefix="rotaria-embed-") as tmp:
             workdir = Path(tmp)
-            result = backend.embed(lease, workdir, max(60.0, deadline - time.monotonic()))
+            beat = Heartbeat(self.api, lease["lease_id"])
+            result = backend.embed(lease, workdir, max(60.0, deadline - time.monotonic()), beat)
             vectors, canaries = read_outputs(workdir, lease)
         LOG.info("embedded %d passages on %s in %ss", result.get("count", 0), result.get("provider"), result.get("seconds"))
         for start in range(0, len(vectors), IMPORT_MAX):
@@ -557,6 +624,9 @@ class Runner:
         try:
             _, released = self.api.call("POST", f"/leases/{lease['lease_id']}/release", body)
         except ApiError as failure:
+            if failure.status == 404 and error == "lease lost":
+                LOG.warning("lease %s already taken again, nothing to release", lease["lease_id"])
+                return
             raise TickFailed(f"release of lease {lease['lease_id']} failed: {failure}") from None
         LOG.info("lease %s released complete=%s remaining=%s", lease["lease_id"],
                  released.get("complete"), released.get("remaining"))
