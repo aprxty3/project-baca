@@ -302,9 +302,9 @@ pub async fn request_id_middleware(req: Request<Body>, next: axum_mw::Next) -> R
         .map_or("unmatched", |path| path.as_str())
         .to_string();
     let started = std::time::Instant::now();
-    sentry::configure_scope(|scope| scope.set_tag("request_id", &request_id));
+    let error_context = crate::error_tracking::request_context(&request_id, req.uri().path());
     let span = tracing::info_span!("http_request", request_id = %request_id);
-    let mut response = next.run(req).instrument(span).await;
+    let mut response = error_context.scope(next.run(req).instrument(span)).await;
     let status = response.status().as_u16();
     let latency_ms = started.elapsed().as_millis() as u64;
     if response.status() == StatusCode::FORBIDDEN {
@@ -607,8 +607,5 @@ pub fn create_app(state: Arc<AppState>) -> Router {
         .layer(axum_mw::from_fn(security_headers_middleware))
         .layer(axum_mw::from_fn(request_id_middleware))
         .layer(cors)
-        .layer(sentry::integrations::tower::SentryHttpLayer::new())
-        // A hub per request, so its request id and request data stay its own.
-        .layer(sentry::integrations::tower::NewSentryLayer::<Request<Body>>::new_from_top())
         .with_state(state)
 }

@@ -1963,85 +1963,74 @@ def dead_letter(redis_client, settings: Settings, job_id: str, book_id: str, rea
     )
 
 
-# Error tracking: Sentry when SENTRY_DSN is set, off otherwise.
+# Error tracking: PostHog (US Cloud) when POSTHOG_API_KEY is set, off otherwise.
 
-_error_tracking = False
+_error_tracking = None
+
+REASON_CHARS = 120
+POSTHOG_DEFAULT_HOST = "https://us.i.posthog.com"
 
 
-SENTRY_REASON_CHARS = 120
+def _masked(word: str) -> str:
+    sensitive = "@" in word or "%40" in word or "eyJ" in word
+    return "[redacted]" if sensitive else word
 
 
 def short_reason(text: str) -> str:
     """The head of an error message: up to the first ": ", where messages
-    put their detail (a model reply, a response body), and at most
-    SENTRY_REASON_CHARS characters."""
-    return text.split(": ", 1)[0][:SENTRY_REASON_CHARS]
+    put their detail (a model reply, a response body), at most REASON_CHARS
+    characters, with any word that holds an email address or a JWT masked."""
+    head = text.split(": ", 1)[0][:REASON_CHARS]
+    return " ".join(_masked(word) for word in head.split(" "))
 
 
-def scrub_event(event: dict, _hint: dict) -> dict:
-    """Keeps an event to the exception kind, a short reason, and its job id:
-    no request, log breadcrumbs, extra data, user, frame locals, or message
-    detail, any of which could hold book text or a model request or reply."""
-    for key in ("request", "breadcrumbs", "extra", "user"):
-        event.pop(key, None)
-    if isinstance(event.get("message"), str):
-        event["message"] = short_reason(event["message"])
-    for exception in (event.get("exception") or {}).get("values") or []:
+def scrub_event(event: dict) -> dict:
+    """Keeps an exception to its kind, a short reason and the tags the worker
+    sets: no frame variables and no message detail, either of which could
+    hold book text or a model request or reply."""
+    properties = event.get("properties") or {}
+    for exception in properties.get("$exception_list") or []:
         if isinstance(exception.get("value"), str):
             exception["value"] = short_reason(exception["value"])
         for frame in (exception.get("stacktrace") or {}).get("frames") or []:
-            frame.pop("vars", None)
+            frame.pop("code_variables", None)
+    if isinstance(properties.get("$exception_message"), str):
+        properties["$exception_message"] = short_reason(properties["$exception_message"])
     return event
 
 
-def init_error_tracking(transport=None) -> bool:
-    """Starts Sentry when SENTRY_DSN is set. Only exceptions reported by
-    report_job_failure leave the process: log records raise no events and
-    leave no breadcrumbs."""
+def init_error_tracking(sync_mode: bool = False) -> bool:
+    """Starts PostHog Error Tracking when POSTHOG_API_KEY is set. Only
+    exceptions reported by report_job_failure leave the process: no
+    autocapture, no log records, no frame variables, no person profiles."""
     global _error_tracking
-    dsn = env("SENTRY_DSN")
-    if not dsn:
+    api_key = env("POSTHOG_API_KEY")
+    if not api_key:
         return False
-    import sentry_sdk
-    from sentry_sdk.integrations.logging import LoggingIntegration
+    from posthog import Posthog
 
-    sentry_sdk.init(
-        dsn=dsn,
-        environment=env("APP_ENV", "development"),
-        # sentry-sdk 3 collects user info, headers and gen_ai prompts (book text) unless each is switched off.
-        data_collection={
-            "user_info": False,
-            "cookies": {"mode": "off"},
-            "http_headers": {"request": {"mode": "off"}},
-            "http_bodies": [],
-            "url_query_params": {"mode": "off"},
-            "gen_ai": {"inputs": False, "outputs": False},
-            "database_query_data": False,
-            "queues": False,
-            "stack_frame_variables": False,
+    _error_tracking = Posthog(
+        api_key,
+        host=env("POSTHOG_HOST") or POSTHOG_DEFAULT_HOST,
+        sync_mode=sync_mode,
+        disable_geoip=True,
+        enable_exception_autocapture=False,
+        capture_exception_code_variables=False,
+        enable_local_evaluation=False,
+        super_properties={
+            "release": env("WORKER_RELEASE", "worker@dev"),
+            "environment": env("APP_ENV", "development"),
         },
-        max_request_body_size="never",
-        integrations=[LoggingIntegration(level=None, event_level=None)],
-        before_breadcrumb=lambda _crumb, _hint: None,
         before_send=scrub_event,
-        transport=transport,
     )
-    _error_tracking = True
     return True
 
 
 def report_job_failure(job_id: str, exc: BaseException | None = None, message: str = "") -> None:
-    """Sends a failed job to Sentry tagged with its job id."""
-    if not _error_tracking:
+    """Sends a failed job to PostHog, personless, tagged with its job id."""
+    if _error_tracking is None:
         return
-    import sentry_sdk
-
-    with sentry_sdk.new_scope() as scope:
-        scope.set_tag("job_id", job_id)
-        if exc is not None:
-            sentry_sdk.capture_exception(exc)
-        else:
-            sentry_sdk.capture_message(message, level="error")
+    _error_tracking.capture_exception(exc or RuntimeError(message), properties={"job_id": job_id})
 
 
 def main() -> None:

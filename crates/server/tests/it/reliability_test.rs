@@ -144,87 +144,121 @@ fn unreachable_postgres() -> DatabaseConnection {
     sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(pool)
 }
 
-/// A forced 500 reaches Sentry tagged with its request id, and neither the
-/// event nor its breadcrumbs carry the credentials, address, code or body
-/// the request held.
+/// A forced 500 and a panic reach PostHog personless, tagged with request id,
+/// path, release and environment, and neither carries the credentials,
+/// address, code or body the request held. The sink is the last
+/// `before_send` hook, so it sees what would be sent and nothing leaves.
 #[test]
-fn test_forced_500_reaches_sentry_without_personal_data() {
+fn test_forced_500_and_panic_reach_posthog_without_personal_data() {
+    use std::sync::Mutex;
     use tracing_subscriber::layer::SubscriberExt;
 
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let sent = Arc::new(Mutex::new(Vec::<posthog::Event>::new()));
+    let sink = Arc::clone(&sent);
+    let options = server::error_tracking::options("test")
+        .api_key("phc_test".to_string())
+        .host("http://127.0.0.1:9")
+        .before_send(move |event| {
+            sink.lock().unwrap().push(event);
+            None
+        })
+        .build()
+        .unwrap();
+    runtime.block_on(posthog::init_global(options)).unwrap();
+
+    let subscriber = tracing_subscriber::registry().with(server::error_tracking::tracing_layer());
+    let _logs = tracing::subscriber::set_default(subscriber);
     let book_id = Uuid::new_v4();
-    let events = sentry::test::with_captured_events_options(
-        || {
-            let subscriber =
-                tracing_subscriber::registry().with(server::error_tracking::tracing_layer());
-            let _logs = tracing::subscriber::set_default(subscriber);
-            tracing::info!("note for reader@example.com");
-            tracing::warn!(email = "reader@example.com", "warning with a field");
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            let resp = runtime.block_on(async {
-                let req = Request::builder()
-                    .method("GET")
-                    .uri(format!(
-                        "/api/v1/books/{book_id}?email=reader%40example.com&otp=424242"
-                    ))
-                    .header("authorization", "Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig")
-                    .header("host", "rotaria.site")
-                    .header("cookie", "session=crumbcookie")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        r#"{"email":"reader@example.com","password":"BodyPass-77"}"#,
-                    ))
-                    .unwrap();
-                app_on(unreachable_postgres(), LIVE_REDIS)
-                    .oneshot(req)
-                    .await
-                    .unwrap()
-            });
-            assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        },
-        server::error_tracking::options("test"),
+    let resp = runtime.block_on(async {
+        let req = Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/api/v1/books/{book_id}?email=reader%40example.com&otp=424242"
+            ))
+            .header("authorization", "Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig")
+            .header("host", "rotaria.site")
+            .header("cookie", "session=crumbcookie")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"email":"reader@example.com","password":"BodyPass-77"}"#,
+            ))
+            .unwrap();
+        app_on(unreachable_postgres(), LIVE_REDIS)
+            .oneshot(req)
+            .await
+            .unwrap()
+    });
+    assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let request_id = resp.headers()["x-request-id"].to_str().unwrap().to_string();
+
+    let panicked = std::panic::catch_unwind(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(
+                server::error_tracking::request_context("panic-request", "/api/v1/panic")
+                    .scope(async { panic!("handler gave up on reader@example.com") }),
+            )
+    });
+    assert!(panicked.is_err());
+    runtime.block_on(posthog::flush());
+
+    let sent = sent.lock().unwrap();
+    let by_request = |id: &str| {
+        sent.iter()
+            .filter(|event| {
+                event
+                    .properties()
+                    .get("request_id")
+                    .and_then(|v| v.as_str())
+                    == Some(id)
+            })
+            .collect::<Vec<_>>()
+    };
+    let errors = by_request(&request_id);
+    assert_eq!(errors.len(), 1, "{sent:#?}");
+    let error = errors[0].properties();
+    assert_eq!(error["path"], format!("/api/v1/books/{book_id}"));
+    assert!(
+        error["$exception_list"][0]["value"]
+            .as_str()
+            .is_some_and(|value| value.starts_with("Database error encountered")),
+        "{error:?}"
+    );
+    let panics = by_request("panic-request");
+    assert_eq!(panics.len(), 1, "{sent:#?}");
+    let panic = panics[0].properties();
+    assert_eq!(panic["path"], "/api/v1/panic");
+    assert_eq!(panic["$exception_list"][0]["type"], "Panic");
+    assert_eq!(
+        panic["$exception_list"][0]["value"],
+        "handler gave up on [redacted]"
     );
 
-    let errors: Vec<_> = events
-        .iter()
-        .filter(|e| e.level == sentry::Level::Error)
-        .collect();
-    assert_eq!(errors.len(), 1, "{events:#?}");
-    let event = errors[0];
-    let request_id = event.tags.get("request_id").expect("request id tag");
-    assert!(Uuid::parse_str(request_id).is_ok(), "{request_id}");
-    let request = event.request.as_ref().expect("request context");
-    assert_eq!(
-        request.url.as_ref().map(|u| u.path().to_string()),
-        Some(format!("/api/v1/books/{book_id}"))
-    );
-    assert!(request.url.as_ref().is_some_and(|u| u.query().is_none()));
-    let crumbs: Vec<_> = event
-        .breadcrumbs
-        .values
-        .iter()
-        .filter_map(|crumb| crumb.message.as_deref())
-        .collect();
-    assert!(crumbs.contains(&"note for [redacted]"), "{crumbs:?}");
-    assert!(crumbs.contains(&"warning with a field"), "{crumbs:?}");
-    assert_eq!(
-        event.release.as_deref(),
-        Some(concat!("server@", env!("CARGO_PKG_VERSION")))
-    );
-
-    let dumped = serde_json::to_string(&events).unwrap().to_lowercase();
-    for secret in [
-        "reader@example.com",
-        "reader%40example.com",
-        "424242",
-        "eyjhbgcioi",
-        "authorization",
-        "crumbcookie",
-        "bodypass-77",
-    ] {
-        assert!(!dumped.contains(secret), "event holds {secret}: {dumped}");
+    for event in [errors[0], panics[0]] {
+        assert_eq!(event.event_name(), "$exception");
+        assert_eq!(event.options()["process_person_profile"], false);
+        assert_eq!(
+            event.properties()["release"],
+            concat!("server@", env!("CARGO_PKG_VERSION"))
+        );
+        assert_eq!(event.properties()["environment"], "test");
+        let dumped = serde_json::to_string(event).unwrap().to_lowercase();
+        for fixture in [
+            "reader@example.com",
+            "reader%40example.com",
+            "424242",
+            "eyjhbgcioi",
+            "authorization",
+            "crumbcookie",
+            "bodypass-77",
+        ] {
+            assert!(!dumped.contains(fixture), "event holds {fixture}: {dumped}");
+        }
     }
 }
 
