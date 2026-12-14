@@ -5,7 +5,7 @@
 # API lives elsewhere.
 # Trixie, not bookworm: the aarch64 Trunk binary needs glibc 2.39 and
 # bookworm ships 2.36. The stage only emits WASM and static files.
-FROM rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 AS webbuild
+FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS webbuild
 # Prebuilt Trunk, pinned like CI (.github/workflows/ci.yml): compiling the
 # latest one needs a newer rustc than this image and takes minutes. The
 # tarball is checked against scripts/trunk.sha256 for either build arch.
