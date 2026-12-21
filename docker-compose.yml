@@ -24,7 +24,7 @@ services:
   # Valkey speaks the Redis protocol, so the service keeps the name `redis`.
   # It cannot load Redis 7.4 data, hence a new volume.
   redis:
-    image: valkey/valkey:9.1-alpine
+    image: valkey/valkey:9.2-alpine
     container_name: project_baca_redis
     restart: "no"
     ports:
