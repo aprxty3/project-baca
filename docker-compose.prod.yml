@@ -103,7 +103,7 @@ services:
   # S3_ENDPOINT=http://minio:9000).
   minio:
     profiles: ["minio"]
-    image: cgr.dev/chainguard/minio:latest@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
+    image: cgr.dev/chainguard/minio:latest@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904
     restart: always
     logging: *logging
     mem_limit: 512m
