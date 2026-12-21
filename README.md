@@ -1,6 +1,6 @@
 # Project Baca (Rotaria)
 
-Open-access e-reader for public-domain literature: a paginated reader that turns pages like paper, spoiler-free recaps, atomic insight cards, semantic quote search, offline books, and a quiet reading streak. Indonesian and English interface.
+Free e-reader for public-domain and licensed literature: a paginated reader that turns pages like paper, spoiler-free recaps, atomic insight cards, semantic quote search, offline books, and a quiet reading streak. Indonesian and English interface.
 
 ## Stack
 
@@ -36,4 +36,4 @@ make worker-install worker      # optional: ingestion worker for EPUB uploads
 
 ## Content and license
 
-Texts come from Standard Ebooks, Project Gutenberg, and Wikisource and are in the public domain; fonts are under the SIL Open Font License. The source code is proprietary, all rights reserved ([LICENSE](LICENSE)); versions 0.1.1 and earlier stay under MIT OR Apache-2.0. Attribution and third-party licenses: [NOTICE.md](NOTICE.md).
+Texts are public-domain works (Standard Ebooks, Project Gutenberg, Wikisource), openly licensed works, or books distributed free under license from their rights holders; fonts are under the SIL Open Font License. The source code is proprietary, all rights reserved ([LICENSE](LICENSE)); versions 0.1.1 and earlier stay under MIT OR Apache-2.0. Attribution and third-party licenses: [NOTICE.md](NOTICE.md).
