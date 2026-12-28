@@ -1,6 +1,6 @@
 # Project Baca — backup image: pg_dump 18, age, and rclone for the encrypted
 # dumps scripts/pg_backup.sh streams to the backup bucket (compose `backup`).
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk add --no-cache bash postgresql18-client age rclone
 COPY scripts/pg_backup.sh /usr/local/bin/pg_backup.sh
 # rclone takes its remote from the environment and needs no config file.
